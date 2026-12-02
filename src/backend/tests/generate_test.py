@@ -42,15 +42,15 @@ clear_logs(__name__)
 
 @pytest.mark.django_db
 class TestGenerateConfig:
-    vendor_target_options_pairs = [
+    vendor_target_options_pairs = (
         ("juniper", None),
         ("arista", None),
         ("aruba", None),
         ("cisco", None),
         ("brocade", None),
         ("paloalto", ["from-zone", "internal", "to-zone", "external"]),
-    ]
-    log_for_vendors = ["juniper"]
+    )
+    log_for_vendors = ("juniper",)
 
     def _extract_generated_text(self, config) -> str:
         assert config
@@ -1125,6 +1125,28 @@ class TestPlatformCapabilities:
         with pytest.raises(ValueError, match=message):
             resolve_platform_direction(vendor, direction)
 
+    @pytest.mark.parametrize("vendor", sorted(PLATFORM_CAPABILITIES))
+    def test_default_direction_can_be_resolved(self, vendor):
+        default_direction = PLATFORM_CAPABILITIES[vendor].default_direction
+        if default_direction is not None:
+            assert resolve_platform_direction(vendor, default_direction)
+
+    def test_name_fields_per_vendor(self):
+        def vendors_where(field_name, value):
+            return {vendor for vendor, caps in PLATFORM_CAPABILITIES.items() if getattr(caps, field_name) == value}
+
+        assert vendors_where("default_direction", "in") == {"windows_advfirewall"}
+        # Checked against Aerleon 1.18.0: only these give the in and out filters the same name but different content.
+        assert vendors_where("direction_in_filter_name", True) == {"gcp_hf", "juniperevo", "msmpc"}
+        assert vendors_where("direction_name_separator", "-") == set(PLATFORM_CAPABILITIES)
+
+    def test_unknown_vendor_name_defaults_leave_the_name_as_is(self):
+        capabilities = get_platform_capabilities("unknown_vendor")
+
+        assert capabilities.default_direction is None
+        assert capabilities.direction_in_filter_name is False
+        assert capabilities.direction_name_separator == "-"
+
 
 IPV6_VENDORS = sorted(vendor for vendor, capabilities in PLATFORM_CAPABILITIES.items() if capabilities.supports_ipv6)
 
@@ -1136,7 +1158,6 @@ IPV6_TEST_TARGET_OPTIONS = {
     "iptables": ["ACCEPT"],
     "speedway": ["ACCEPT"],
     "nftables": ["INPUT"],
-    "windows_advfirewall": ["out"],
     "juniperevo": ["ingress"],
 }
 
@@ -1206,7 +1227,7 @@ class TestIPv6TargetFamilies:
             ),
             ("iptables", ["ACCEPT"], _dual_stack_address(), ["Unit_Policy ACCEPT", "Unit_Policy ACCEPT inet6"]),
             ("iptables", ["ACCEPT"], _ipv6_address(), ["Unit_Policy ACCEPT inet6"]),
-            ("windows_advfirewall", ["out"], _dual_stack_address(), ["out", "out inet6"]),
+            ("windows_advfirewall", None, _dual_stack_address(), ["in", "in inet6"]),
             ("nvueapi", None, _dual_stack_address(), ["Unit_Policy inet", "Unit_Policy_ipv6 inet6"]),
         ],
     )
@@ -1273,7 +1294,7 @@ class TestIPv6TargetFamilies:
         placeholders = {field_name for _, field_name, _, _ in string.Formatter().parse(template) if field_name}
 
         assert "af" in placeholders
-        assert placeholders <= {"name", "options", "af"}
+        assert placeholders <= {"name", "options", "af", "direction"}
 
     def test_merge_keeps_both_filters_of_split_policies(self):
         first = _address_policy(_dual_stack_address(), "iptables", ["ACCEPT"], name="First", policy_sequence=1)
@@ -1296,3 +1317,350 @@ class TestIPv6TargetFamilies:
 
         assert result.config is None
         assert [error.code for error in result.errors] == ["unsupported_ipv6"]
+
+
+DIRECTION_VENDORS = sorted(
+    vendor for vendor, capabilities in PLATFORM_CAPABILITIES.items() if capabilities.supports_direction
+)
+
+
+def _direction_policy(vendor: str, direction: str | None, address: Address | None = None) -> Policy:
+    # Lowercase with dashes, because gcp_hf and k8s refuse other filter names.
+    return _address_policy(address or _address("V4", "10.0.0.0/8"), vendor, name="unit-policy", direction=direction)
+
+
+class TestInterfaceDirection:
+    @pytest.mark.parametrize(
+        ("vendor", "direction", "expected_target"),
+        [
+            ("gce", "in", "unit-policy INGRESS"),
+            ("gce", "out", "unit-policy EGRESS"),
+            ("gcp_hf", "in", "unit-policy-in INGRESS"),
+            ("gcp_hf", "out", "unit-policy-out EGRESS"),
+            ("k8s", "in", "unit-policy INGRESS"),
+            ("k8s", "out", "unit-policy EGRESS"),
+            ("juniper", "in", "unit-policy inet ingress"),
+            ("juniper", "out", "unit-policy inet egress"),
+            ("juniperevo", "in", "unit-policy-in inet ingress"),
+            ("juniperevo", "out", "unit-policy-out inet egress"),
+            ("srxlo", "in", "unit-policy inet ingress"),
+            ("srxlo", "out", "unit-policy inet egress"),
+            ("msmpc", "in", "unit-policy-in ingress"),
+            ("msmpc", "out", "unit-policy-out egress"),
+            ("packetfilter", "in", "unit-policy in"),
+            ("packetfilter", "out", "unit-policy out"),
+            ("pcap", "in", "unit-policy in"),
+            ("pcap", "out", "unit-policy out"),
+            ("windows_advfirewall", "in", "in"),
+            ("windows_advfirewall", "out", "out"),
+        ],
+    )
+    def test_direction_token_is_rendered_in_header(self, vendor, direction, expected_target):
+        policy = _direction_policy(vendor, direction)
+        # Ingress rules on the Google Cloud and Kubernetes generators must match a source address, not a destination.
+        # Kubernetes also needs lowercase term names.
+        if vendor in {"gce", "gcp_hf", "k8s"}:
+            if direction == "in":
+                rule = _source_address_rule("web")
+            else:
+                rule = _rule(
+                    "web",
+                    [
+                        PolicyRuleMember("address", "destination", _address("V4", "10.0.0.0/8")),
+                        PolicyRuleMember("service", "destination", _service("WEB", "tcp", 80)),
+                    ],
+                )
+            policy = _policy([rule], vendor=vendor, name="unit-policy", direction=direction)
+
+        assert _header_targets(policy) == [{vendor: expected_target}]
+
+        result = generate_config(policy)
+        assert result.success, [error.message for error in result.errors]
+
+    def test_every_direction_vendor_is_covered(self):
+        assert DIRECTION_VENDORS == sorted(
+            ["gce", "gcp_hf", "k8s", "juniper", "juniperevo", "srxlo", "msmpc", "packetfilter", "pcap"]
+            + ["windows_advfirewall"]
+        )
+
+    @pytest.mark.parametrize("vendor", ["juniper", "juniperevo", "srxlo"])
+    def test_juniper_ipv4_filter_with_direction_stays_inet(self, vendor):
+        # Juniper reads the address family from the word right after the filter name.
+        result = generate_config(_direction_policy(vendor, "in"))
+
+        assert result.success, [error.message for error in result.errors]
+        generated_text = "\n".join(result.config.values())
+        assert "family inet {" in generated_text
+        assert "family ingress" not in generated_text
+
+    @pytest.mark.parametrize("vendor", ["cisco", "arista"])
+    def test_vendor_without_direction_support_keeps_plain_name(self, vendor):
+        # The same filter in and out is one ACL attached twice, so the name gets no direction.
+        assert _header_targets(_direction_policy(vendor, "in")) == [{vendor: "unit-policy"}]
+
+    @pytest.mark.parametrize("address", [_ipv6_address(), _dual_stack_address()])
+    def test_juniperevo_ipv6_needs_direction(self, address):
+        assert not generate_config(_direction_policy("juniperevo", None, address)).success
+
+        result = generate_config(_direction_policy("juniperevo", "in", address))
+
+        assert result.success, [error.message for error in result.errors]
+
+    def test_set_vendor_resolves_direction_for_new_vendor(self):
+        policy = _direction_policy("juniper", "in")
+
+        policy.set_vendor("gce")
+
+        assert _header_targets(policy) == [{"gce": "unit-policy INGRESS"}]
+
+    def test_set_vendor_to_unsupported_vendor_drops_direction(self):
+        policy = _direction_policy("juniper", "in")
+
+        policy.set_vendor("cisco")
+
+        assert _header_targets(policy) == [{"cisco": "unit-policy"}]
+
+    def test_set_vendor_to_supported_vendor_moves_direction_to_header_word(self):
+        policy = _direction_policy("cisco", "in")
+
+        policy.set_vendor("juniper")
+
+        assert _header_targets(policy) == [{"juniper": "unit-policy inet ingress"}]
+
+    def test_windows_advfirewall_defaults_to_in(self):
+        policy = _direction_policy("windows_advfirewall", None)
+
+        assert _header_targets(policy) == [{"windows_advfirewall": "in"}]
+        assert generate_config(policy).success
+
+    def test_windows_advfirewall_keeps_target_options_after_direction(self):
+        policy = _address_policy(_address("V4", "10.0.0.0/8"), "windows_advfirewall", ["block"], direction="out")
+
+        # Aerleon's Windows generator refuses default actions, but the option is passed on so Aerleon reports it
+        # instead of Rulio silently dropping it.
+        assert _header_targets(policy) == [{"windows_advfirewall": "out block"}]
+        assert not generate_config(policy).success
+
+    @pytest.mark.parametrize(
+        ("vendor", "expected_target"),
+        [
+            ("juniper", "unit-policy inet"),
+            ("gce", "unit-policy"),
+            ("packetfilter", "unit-policy"),
+            ("pcap", "unit-policy"),
+        ],
+    )
+    def test_no_direction_renders_no_token(self, vendor, expected_target):
+        assert _header_targets(_direction_policy(vendor, None)) == [{vendor: expected_target}]
+
+    def test_direction_is_normalized(self):
+        assert _direction_policy("juniper", " IN ").direction == "in"
+
+    @pytest.mark.parametrize("direction", ["both", "ingress", ""])
+    def test_invalid_direction_raises(self, direction):
+        with pytest.raises(ValueError, match="direction"):
+            _direction_policy("juniper", direction)
+
+
+NON_DIRECTION_VENDORS = sorted(
+    vendor for vendor, capabilities in PLATFORM_CAPABILITIES.items() if not capabilities.supports_direction
+)
+# The first header word of these vendors is not a free filter name (srx needs "from-zone", proxmox a zone), so they
+# cannot generate from a Rulio filter today.
+SEMANTIC_NAME_VENDORS = ["proxmox", "srx"]
+
+
+def _suffix_policy(vendor: str, direction: str | None, name: str = "unit-policy", **kwargs) -> Policy:
+    target_options = IPV6_TEST_TARGET_OPTIONS.get(vendor)
+    # The juniperevo option is a direction word, only needed when the policy has no direction.
+    if vendor == "juniperevo" and direction is not None:
+        target_options = None
+    # Cloud Armor only matches source addresses, and ingress rules on gcp_hf must match a source address too.
+    if vendor == "cloudarmor" or (vendor == "gcp_hf" and direction == "in"):
+        rule = _rule("web", [PolicyRuleMember("address", "source", _address("V4", "10.0.0.0/8"))])
+        return _policy([rule], vendor=vendor, name=name, direction=direction, **kwargs)
+    return _address_policy(
+        _address("V4", "10.0.0.0/8"), vendor, target_options, name=name, direction=direction, **kwargs
+    )
+
+
+class TestDirectionNameSuffix:
+    @pytest.mark.parametrize(
+        ("vendor", "direction", "expected_target"),
+        [
+            ("gcp_hf", "in", "unit-policy-in INGRESS"),
+            ("gcp_hf", "out", "unit-policy-out EGRESS"),
+            ("juniperevo", "in", "unit-policy-in inet ingress"),
+            ("juniperevo", "out", "unit-policy-out inet egress"),
+            ("msmpc", "in", "unit-policy-in ingress"),
+            ("msmpc", "out", "unit-policy-out egress"),
+        ],
+    )
+    def test_suffix_is_rendered_and_generation_succeeds(self, vendor, direction, expected_target):
+        policy = _suffix_policy(vendor, direction)
+
+        assert _header_targets(policy) == [{vendor: expected_target}]
+        result = generate_config(policy)
+        assert result.success, [error.message for error in result.errors]
+
+    @pytest.mark.parametrize("direction", ["in", "out"])
+    @pytest.mark.parametrize("vendor", [v for v in NON_DIRECTION_VENDORS if v not in SEMANTIC_NAME_VENDORS])
+    def test_vendors_without_direction_keep_the_plain_name(self, vendor, direction):
+        # The same filter in and out is one filter attached twice, so both directions give the same header.
+        policy = _suffix_policy(vendor, direction)
+
+        assert _header_targets(policy) == _header_targets(_suffix_policy(vendor, None))
+        result = generate_config(policy)
+        assert result.success, [error.message for error in result.errors]
+
+    @pytest.mark.parametrize("vendor", SEMANTIC_NAME_VENDORS)
+    def test_vendors_with_semantic_first_word_get_no_suffix(self, vendor):
+        assert _header_targets(_suffix_policy(vendor, "in")) == _header_targets(_suffix_policy(vendor, None))
+
+    def test_direction_vendor_with_same_content_gets_no_suffix(self):
+        # Juniper renders the same filter for both directions, so it is one filter attached twice.
+        assert _header_targets(_suffix_policy("juniper", "in")) == [{"juniper": "unit-policy inet ingress"}]
+
+    def test_no_direction_gives_no_suffix(self):
+        assert _header_targets(_suffix_policy("msmpc", None)) == [{"msmpc": "unit-policy"}]
+
+    def test_filename_is_not_suffixed(self):
+        assert _suffix_policy("msmpc", "in").YAMLConfig["filename"] == "unit-policy"
+
+    def test_same_filter_in_and_out_gets_the_same_ipv6_filter_name(self):
+        def targets(direction):
+            return _header_targets(
+                _address_policy(_dual_stack_address(), "nvueapi", name="unit-policy", direction=direction)
+            )
+
+        assert targets("in") == targets("out")
+        assert targets("in") == [{"nvueapi": "unit-policy inet"}, {"nvueapi": "unit-policy_ipv6 inet6"}]
+
+    @pytest.mark.parametrize("vendor", ["iptables", "ipset", "speedway"])
+    @pytest.mark.parametrize("chain", ["INPUT", "OUTPUT", "FORWARD"])
+    def test_built_in_chain_names_get_no_suffix(self, vendor, chain):
+        # A suffix would turn a built-in chain into a custom chain that no traffic reaches.
+        policy = _suffix_policy(vendor, "in", name=chain)
+
+        assert _header_targets(policy) == [{vendor: f"{chain} ACCEPT"}]
+        assert generate_config(policy).success
+
+    @pytest.mark.parametrize(
+        ("vendor", "expected_target"),
+        [
+            *[
+                (vendor, "100")
+                for vendor in ["cisco", "arista", "brocade", "cisconx", "ciscoxr", "nokiasrl", "openconfig", "ciscoasa"]
+            ],
+            ("juniperevo", "100-in inet ingress"),
+            ("msmpc", "100-in ingress"),
+        ],
+    )
+    def test_all_digit_names_follow_the_content_rule(self, vendor, expected_target):
+        # A numbered ACL such as 100 keeps its name where in and out share content, but on vendors where the
+        # direction changes the content it still gets a suffix, so the in and out filters don't share a name.
+        policy = _suffix_policy(vendor, "in", name="100")
+
+        assert _header_targets(policy) == [{vendor: expected_target}]
+        assert generate_config(policy).success
+
+    @pytest.mark.parametrize("direction", ["in", "out"])
+    @pytest.mark.parametrize(
+        ("vendor", "name", "expected_target"),
+        [
+            ("msmpc", "web_in", "web_in {direction}"),
+            ("msmpc", "web_IN", "web_IN {direction}"),
+            ("msmpc", "web_out", "web_out {direction}"),
+            ("msmpc", "Web_Out", "Web_Out {direction}"),
+            ("msmpc", "web-in", "web-in {direction}"),
+            ("msmpc", "web-OUT", "web-OUT {direction}"),
+            ("gcp_hf", "web-in", "web-in {direction}"),
+            ("gcp_hf", "web-out", "web-out {direction}"),
+        ],
+    )
+    def test_names_already_ending_in_a_direction_get_no_suffix(self, vendor, name, expected_target, direction):
+        policy = _suffix_policy(vendor, direction, name=name)
+        token = resolve_platform_direction(vendor, direction)
+
+        assert _header_targets(policy) == [{vendor: expected_target.format(direction=token)}]
+        assert generate_config(policy).success
+
+    @pytest.mark.parametrize("name", ["login", "web_inbound", "web-inbound", "webout"])
+    def test_only_exact_direction_endings_skip_the_suffix(self, name):
+        assert _header_targets(_suffix_policy("msmpc", "in", name=name)) == [{"msmpc": f"{name}-in ingress"}]
+
+
+def _direction_mismatch_warnings(policy: Policy) -> list[str]:
+    return [warning.message for warning in policy.build_warnings if warning.code == "direction_name_mismatch"]
+
+
+class TestDirectionNameMismatchWarning:
+    @pytest.mark.parametrize(
+        ("vendor", "name", "direction", "expected"),
+        [
+            (
+                "cisco",
+                "web_in",
+                "out",
+                "Filter 'web_in' is applied in the outbound direction, but its name ends in '_in'.",
+            ),
+            (
+                "juniper",
+                "web_OUT",
+                "in",
+                "Filter 'web_OUT' is applied in the inbound direction, but its name ends in '_out'.",
+            ),
+            (
+                "gcp_hf",
+                "web-in",
+                "out",
+                "Filter 'web-in' is applied in the outbound direction, but its name ends in '-in'.",
+            ),
+            (
+                "cisco",
+                "web.OUT",
+                "in",
+                "Filter 'web.OUT' is applied in the inbound direction, but its name ends in '.out'.",
+            ),
+            (
+                "cisco",
+                "ipv6in",
+                "out",
+                "Filter 'ipv6in' is applied in the outbound direction, but its name ends in 'in'.",
+            ),
+        ],
+    )
+    def test_mismatched_name_warns_and_still_generates(self, vendor, name, direction, expected):
+        policy = _suffix_policy(vendor, direction, name=name)
+
+        assert _direction_mismatch_warnings(policy) == [expected]
+
+        result = generate_config(policy)
+        assert result.success, [error.message for error in result.errors]
+        assert [warning.message for warning in result.warnings if warning.code == "direction_name_mismatch"] == [
+            expected
+        ]
+
+    @pytest.mark.parametrize(
+        ("vendor", "name", "direction"),
+        [
+            ("cisco", "web_in", "in"),
+            ("juniper", "web_out", "out"),
+            ("cisco", "web_in", None),
+            ("cisco", "web_inbound", "out"),
+            ("cisco", "PCS-WIN", "out"),
+            ("cisco", "login", "out"),
+        ],
+    )
+    def test_no_warning_when_name_matches_or_has_no_direction(self, vendor, name, direction):
+        assert _direction_mismatch_warnings(_suffix_policy(vendor, direction, name=name)) == []
+
+    def test_warning_is_not_duplicated(self):
+        # Dual stack on a split vendor gives two family filters; set_vendor rebuilds the policy.
+        policy = _address_policy(_dual_stack_address(), "iptables", ["ACCEPT"], name="web_in", direction="out")
+        policy.set_vendor("nvueapi")
+        policy.set_vendor("iptables", ["ACCEPT"])
+
+        assert len(policy.YAMLConfig["filters"]) == 2
+        assert len(_direction_mismatch_warnings(policy)) == 1
+        assert len([w for w in generate_config(policy).warnings if w.code == "direction_name_mismatch"]) == 1

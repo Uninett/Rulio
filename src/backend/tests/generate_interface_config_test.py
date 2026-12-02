@@ -1,3 +1,6 @@
+import zipfile
+from io import BytesIO
+
 import pytest
 from django.contrib.auth import get_user_model
 
@@ -48,12 +51,12 @@ class TestGenerateInterfaceConfigHelpers:
 
 @pytest.mark.django_db
 class TestGenerateInterfaceConfigResults:
-    def _create_basic_interface(self, request_with_session, name="test-interface"):
+    def _create_basic_interface(self, request_with_session, name="test-interface", platform="juniper"):
         device = create_device(
             actor=request_with_session.user,
             tenant_id=request_with_session.tenant_id,
             name=f"{name}-device",
-            platform="juniper",
+            platform=platform,
             description="test device",
         )
         interface = create_interface(
@@ -168,7 +171,60 @@ class TestGenerateInterfaceConfigResults:
         assert result.inbound.config is not None
         assert result.outbound.config is not None
 
-    def test_generate_interface_config_success_with_warning_inbound_missing(self, request_with_session):
+    def _generate_cisco_interface(self, request_with_session, interface_name, inbound_filter, outbound_filter):
+        """Generate a cisco interface with one filter per direction."""
+        _, interface = self._create_basic_interface(request_with_session, name=interface_name, platform="cisco")
+        filter_in, _, _ = self._create_filter_with_service_rule(
+            request_with_session, filter_name=inbound_filter, rule_name="Rule_In", service_name="svc-in", port=80
+        )
+        filter_out, _, _ = self._create_filter_with_service_rule(
+            request_with_session, filter_name=outbound_filter, rule_name="Rule_Out", service_name="svc-out", port=443
+        )
+        for filter_obj, direction in [(filter_in, "in"), (filter_out, "out")]:
+            add_filter_to_interface(
+                actor=request_with_session.user,
+                tenant_id=request_with_session.tenant_id,
+                interface_id=interface.id,
+                filter_id=filter_obj.id,
+                direction=direction,
+                policy_sequence=1,
+                enable=True,
+            )
+
+        return generate_interface_config_results(
+            actor=request_with_session.user,
+            tenant_id=request_with_session.tenant_id,
+            interface_id=interface.id,
+        )
+
+    def test_cisco_interface_generates_without_direction_suffix(self, request_with_session):
+        # Cisco ACL contents don't vary by direction, so the ACL name doesn't need a direction suffix.
+        result = self._generate_cisco_interface(request_with_session, "if-cisco", "Cisco_Web", "Cisco_Mail")
+
+        assert result.status == "success"
+        assert result.inbound.success is True, result.inbound.errors
+        assert result.outbound.success is True, result.outbound.errors
+        assert "Cisco_Web" in "\n".join(result.inbound.config.values())
+        assert "Cisco_Mail" in "\n".join(result.outbound.config.values())
+
+    def test_cisco_interface_warns_when_filter_name_has_opposite_direction(self, request_with_session):
+        result = self._generate_cisco_interface(request_with_session, "if-cisco-mismatch", "Cisco_Web", "Cisco_Mail_In")
+
+        assert result.status == "success_with_warnings"
+        assert result.inbound.success is True, result.inbound.errors
+        assert result.outbound.success is True, result.outbound.errors
+        assert result.inbound.warnings == []
+        # The UI shows these strings as they are, so they must be the plain sentence, not a dataclass dump.
+        assert result.outbound.warnings == [
+            "Filter 'Cisco_Mail_In' is applied in the outbound direction, but its name ends in '_in'."
+        ]
+        assert not any("GenerationDiagnostic(" in warning for warning in result.all_warnings())
+        # Cisco names don't get a direction suffix, even when the name already ends in one.
+        outbound_config = "\n".join(result.outbound.config.values())
+        assert "Cisco_Mail_In" in outbound_config
+        assert "Cisco_Mail_In_out" not in outbound_config
+
+    def test_generate_interface_config_success_when_inbound_has_no_filters(self, request_with_session):
         _, interface = self._create_basic_interface(request_with_session, name="if-out-only")
 
         filter_out, _, _ = self._create_filter_with_service_rule(
@@ -195,20 +251,20 @@ class TestGenerateInterfaceConfigResults:
             interface_id=interface.id,
         )
 
-        assert result.status == "success_with_warnings"
+        # An interface with filters in only one direction is normal, so the empty direction is neither a warning nor
+        # an error.
+        assert result.status == "success"
         assert result.has_errors is False
-        assert result.has_warnings is True
+        assert result.has_warnings is False
         assert result.inbound.success is False
         assert result.inbound.config is None
         assert result.inbound.errors == []
-        assert result.inbound.warnings == [
-            f"No filters found on interface_id={interface.id} tenant_id={request_with_session.tenant_id} for inbound direction"
-        ]
+        assert result.inbound.warnings == []
         assert result.outbound.success is True
         assert result.outbound.config is not None
         assert result.outbound.errors == []
 
-    def test_generate_interface_config_success_with_warning_outbound_missing(self, request_with_session):
+    def test_generate_interface_config_success_when_outbound_has_no_filters(self, request_with_session):
         _, interface = self._create_basic_interface(request_with_session, name="if-in-only")
 
         filter_in, _, _ = self._create_filter_with_service_rule(
@@ -235,18 +291,43 @@ class TestGenerateInterfaceConfigResults:
             interface_id=interface.id,
         )
 
-        assert result.status == "success_with_warnings"
+        assert result.status == "success"
         assert result.has_errors is False
-        assert result.has_warnings is True
+        assert result.has_warnings is False
         assert result.inbound.success is True
         assert result.inbound.config is not None
         assert result.inbound.errors == []
         assert result.outbound.success is False
         assert result.outbound.config is None
         assert result.outbound.errors == []
-        assert result.outbound.warnings == [
-            f"No filters found on interface_id={interface.id} tenant_id={request_with_session.tenant_id} for outbound direction"
-        ]
+        assert result.outbound.warnings == []
+
+    def test_download_with_one_empty_direction_zips_only_the_other(self, request_with_session, authenticated_client):
+        _, interface = self._create_basic_interface(request_with_session, name="if-download-in-only")
+        filter_in, _, _ = self._create_filter_with_service_rule(
+            request_with_session, filter_name="Download_Filter", rule_name="Download_Rule", service_name="svc-dl"
+        )
+        add_filter_to_interface(
+            actor=request_with_session.user,
+            tenant_id=request_with_session.tenant_id,
+            interface_id=interface.id,
+            filter_id=filter_in.id,
+            direction="in",
+            policy_sequence=1,
+            enable=True,
+        )
+
+        check = authenticated_client.get(f"/devices/interfaces/{interface.id}/check-config/").json()
+        response = authenticated_client.get(f"/devices/interfaces/{interface.id}/download-config/")
+
+        assert check["status"] == "success"
+        assert check["warnings"] == []
+        assert check["can_download"] is True
+        assert response.status_code == 200
+        with zipfile.ZipFile(BytesIO(response.content)) as zip_file:
+            names = zip_file.namelist()
+        assert len(names) == 1, names
+        assert "_in." in names[0]
 
     def test_generate_interface_config_error_when_no_filters_on_either_direction(self, request_with_session):
         _, interface = self._create_basic_interface(request_with_session, name="if-no-filters")
@@ -367,12 +448,10 @@ class TestGenerateInterfaceConfigResults:
             interface_id=interface.id,
         )
 
-        assert result.status == "success_with_warnings"
+        assert result.status == "success"
         assert result.inbound.success is True
         assert result.outbound.success is False
-        assert result.outbound.warnings == [
-            f"No filters found on interface_id={interface.id} tenant_id={requested_tenant_id} for outbound direction"
-        ]
+        assert result.outbound.warnings == []
 
     def test_build_direction_result_returns_error_for_invalid_direction(self, request_with_session):
         _, interface = self._create_basic_interface(request_with_session, name="if-invalid-direction")

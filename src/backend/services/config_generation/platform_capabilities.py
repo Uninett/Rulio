@@ -18,6 +18,13 @@ class PlatformCapabilities:
     supports_icmp_code: bool = False
     supports_direction: bool = False
     direction_tokens: Mapping[str, str] | None = None
+    # The direction ("in"/"out") used when a policy has none, for vendors whose header requires one.
+    default_direction: str | None = None
+    # True when the in and out filters get the same name but different content, so one would overwrite the other.
+    # Only these vendors get the direction added to the filter name. Elsewhere the same filter in and out is one
+    # filter attached twice, or the vendor already gives each direction its own name.
+    direction_in_filter_name: bool = False
+    direction_name_separator: str = "-"
 
     @property
     def supports_ipv6(self) -> bool:
@@ -186,7 +193,10 @@ PLATFORM_CAPABILITIES: dict[str, PlatformCapabilities] = {
         supports_icmp_code=False,
         supports_direction=True,
         direction_tokens={"in": "INGRESS", "out": "EGRESS"},
+        # Both directions become a policy with the same displayName but rules with different directions.
+        direction_in_filter_name=True,
     ),
+    # The filter name is the iptables chain, e.g. INPUT or a custom chain.
     "ipset": PlatformCapabilities(
         supports_neutral_port=False,
         supports_source_port=True,
@@ -200,6 +210,7 @@ PLATFORM_CAPABILITIES: dict[str, PlatformCapabilities] = {
         supports_direction=False,
         direction_tokens=None,
     ),
+    # The filter name is the iptables chain, e.g. INPUT or a custom chain.
     "iptables": PlatformCapabilities(
         supports_neutral_port=False,
         supports_source_port=True,
@@ -228,6 +239,7 @@ PLATFORM_CAPABILITIES: dict[str, PlatformCapabilities] = {
         supports_direction=True,
         direction_tokens={"in": "ingress", "out": "egress"},
     ),
+    # The direction changes how IPv6 filters match the protocol after the IPv6 header.
     "juniperevo": PlatformCapabilities(
         supports_neutral_port=True,
         supports_source_port=True,
@@ -240,7 +252,9 @@ PLATFORM_CAPABILITIES: dict[str, PlatformCapabilities] = {
         supports_icmp_code=True,
         supports_direction=True,
         direction_tokens={"in": "ingress", "out": "egress"},
+        direction_in_filter_name=True,
     ),
+    # The direction sets match-direction in the service-set rule, which is named after the filter.
     "msmpc": PlatformCapabilities(
         supports_neutral_port=False,
         supports_source_port=True,
@@ -253,7 +267,9 @@ PLATFORM_CAPABILITIES: dict[str, PlatformCapabilities] = {
         supports_icmp_code=False,
         supports_direction=True,
         direction_tokens={"in": "ingress", "out": "egress"},
+        direction_in_filter_name=True,
     ),
+    # Aerleon requires the header to start with "from-zone".
     "srx": PlatformCapabilities(
         supports_neutral_port=False,
         supports_source_port=True,
@@ -412,6 +428,7 @@ PLATFORM_CAPABILITIES: dict[str, PlatformCapabilities] = {
         supports_direction=True,
         direction_tokens={"in": "in", "out": "out"},
     ),
+    # Aerleon reads the first header word as a zone.
     "proxmox": PlatformCapabilities(
         supports_neutral_port=False,
         supports_source_port=True,
@@ -425,6 +442,7 @@ PLATFORM_CAPABILITIES: dict[str, PlatformCapabilities] = {
         supports_direction=False,
         direction_tokens=None,
     ),
+    # The filter name is the iptables chain, e.g. INPUT or a custom chain.
     "speedway": PlatformCapabilities(
         supports_neutral_port=False,
         supports_source_port=True,
@@ -451,6 +469,8 @@ PLATFORM_CAPABILITIES: dict[str, PlatformCapabilities] = {
         supports_direction=True,
         direction_tokens={"in": "ingress", "out": "egress"},
     ),
+    # Defaults to 'in' because Aerleon requires a direction for windows_advfirewall and a policy built outside an
+    # interface (e.g. a filter preview) has none. Revisit if the UI gains a way to choose direction.
     "windows_advfirewall": PlatformCapabilities(
         supports_neutral_port=False,
         supports_source_port=True,
@@ -463,6 +483,7 @@ PLATFORM_CAPABILITIES: dict[str, PlatformCapabilities] = {
         supports_icmp_code=False,
         supports_direction=True,
         direction_tokens={"in": "in", "out": "out"},
+        default_direction="in",
     ),
 }
 

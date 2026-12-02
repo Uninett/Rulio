@@ -32,6 +32,8 @@ from constants import DIRECTION_CHOICES
 logger = set_up_logger(__name__)
 
 SHADING_WARNING_PATTERN = re.compile(r"^(?P<term>.+?) is shaded by (?P<shaded_by>.+)$")
+# A trailing "in"/"out" word: the character before it must not be a letter, so "ipv6in" matches but "PCS-WIN" doesn't.
+_NAME_DIRECTION_PATTERN = re.compile(r"(?P<separator>[^a-zA-Z])(?P<direction>in|out)$", re.IGNORECASE)
 
 
 def _normalize_network_name(name: str) -> str:
@@ -984,6 +986,13 @@ class Policy:
             self.build_warnings.append(aggregated_warning)
             logger.warning(aggregated_warning.message)
 
+        # Added once per policy, not per family filter. build_warnings is reset above, so set_vendor() does not
+        # duplicate it.
+        mismatch_warning = self._direction_name_mismatch_warning()
+        if mismatch_warning is not None:
+            self.build_warnings.append(mismatch_warning)
+            logger.warning(mismatch_warning.message)
+
         self.YAMLConfig["filters"] = self._build_filters(terms)
 
     def _build_filter_header(self, target: str) -> dict:
@@ -1002,20 +1011,21 @@ class Policy:
         """Build one filter per address family the vendor needs, each with a target from the vendor's template."""
         capabilities = get_platform_capabilities(self.vendor)
         direction_token = self._resolve_direction_token()
+        filter_name = self._direction_suffixed_name()
         families = _find_ip_address_families({"terms": terms}, self.networks["networks"])
         if any(_matches_both_address_families(term) for term in terms):
             families |= {4, 6}
 
         if 6 not in families or not capabilities.supports_ipv6:
-            family_filters = [(capabilities.ipv4_keyword, self.name)]
+            family_filters = [(capabilities.ipv4_keyword, filter_name)]
         elif 4 not in families:
-            family_filters = [(capabilities.ipv6_keyword, self.name)]
+            family_filters = [(capabilities.ipv6_keyword, filter_name)]
         elif capabilities.ipv6_mode == "mixed":
-            family_filters = [("mixed", self.name)]
+            family_filters = [("mixed", filter_name)]
         else:
             family_filters = [
-                (capabilities.ipv4_keyword, self.name),
-                (capabilities.ipv6_keyword, f"{self.name}{capabilities.ipv6_filter_suffix}"),
+                (capabilities.ipv4_keyword, filter_name),
+                (capabilities.ipv6_keyword, f"{filter_name}{capabilities.ipv6_filter_suffix}"),
             ]
 
         return [
@@ -1044,15 +1054,60 @@ class Policy:
         if not vendor_supports(self.vendor, "supports_direction"):
             return None
 
-        direction = self.direction
-        # Defaults to 'in' because Aerleon requires a direction for windows_advfirewall and a policy built outside an
-        # interface (e.g. a filter preview) has none. Revisit if the UI gains a way to choose direction.
-        if direction is None and self.vendor == "windows_advfirewall":
-            direction = "in"
-
+        # Some vendors require a direction, so they define one to use when the policy has none.
+        direction = self.direction or get_platform_capabilities(self.vendor).default_direction
         if direction is None:
             return None
         return resolve_platform_direction(self.vendor, direction)
+
+    def _direction_suffixed_name(self) -> str:
+        """
+        Return the filter name for the header, with the direction added (e.g. "web_in") for vendors where the in and
+        out filters get the same name but different content (see direction_in_filter_name).
+
+        Elsewhere the name is left as is: the same filter in and out is then one filter attached twice.
+        """
+        capabilities = get_platform_capabilities(self.vendor)
+        if self.direction is None or not capabilities.direction_in_filter_name:
+            return self.name
+
+        # A name such as "web_in" already says its direction, so it is not made "web_in_in" or "web_in_out".
+        if self._name_direction() is not None:
+            return self.name
+
+        return f"{self.name}{capabilities.direction_name_separator}{self.direction}"
+
+    def _name_direction(self) -> tuple[str, str] | None:
+        """
+        Return the direction and the name's ending (e.g. "_in", "-out" or "in" after a digit) when the name ends in a
+        separate "in" or "out" word (any case). It must follow a non-letter, so "ipv6in" matches but "PCS-WIN" or
+        "login" don't.
+        """
+        match = _NAME_DIRECTION_PATTERN.search(self.name)
+        if match is None:
+            return None
+        direction = match.group("direction").lower()
+        separator = match.group("separator")
+        return direction, direction if separator.isdigit() else f"{separator}{direction}"
+
+    def _direction_name_mismatch_warning(self) -> PolicyBuildWarning | None:
+        """Return a warning when the name ends in the opposite direction of the one the policy is applied in."""
+        name_suffix = self._name_direction()
+        if self.direction is None or name_suffix is None:
+            return None
+
+        name_direction, name_ending = name_suffix
+        if name_direction == self.direction:
+            return None
+
+        direction_label = "inbound" if self.direction == "in" else "outbound"
+        return PolicyBuildWarning(
+            code="direction_name_mismatch",
+            message=(
+                f"Filter '{self.name}' is applied in the {direction_label} direction, "
+                f"but its name ends in '{name_ending}'."
+            ),
+        )
 
     @staticmethod
     def _is_rule_split_warning(warning: str) -> bool:
@@ -1331,7 +1386,9 @@ def _generate_from_policy(policy: Policy) -> ConfigGenerationResult:
     try:
         definitions.ParseDefinitionsObject(definitions_obj, policy.name)
         config = aerleon_api.Generate([policy.YAMLConfig], definitions, shade_check=True)
-    except Exception as exc:
+    # Aerleon raises many unrelated exception types (its own errors, ValueError, KeyError, ...) with no common base.
+    # Any of them is reported to the user as a generation error instead of crashing the request.
+    except Exception as exc:  # noqa: BLE001
         logged_warnings, logged_errors = _log_records_to_diagnostics(capture_handler.records)
         warnings.extend(logged_warnings)
         errors.extend(logged_errors)
