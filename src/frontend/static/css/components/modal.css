@@ -22,7 +22,8 @@ Modal
     position: fixed;
     top: 50%;
     left: 50%;
-    transform: translate(-50%, -50%);
+    --modal-scale: 1;
+    transform: translate(-50%, -50%) scale(var(--modal-scale));
     background: var(--sds-color-brand-primary-subtle);
     border-radius: var(--radius-lg);
     padding: 2rem;
@@ -503,7 +504,7 @@ Modal Secondary Button
 
 @media (max-height: 900px) {
     .modal {
-        transform: translate(-50%, -50%) scale(0.9);
+        --modal-scale: 0.9;
         max-height: 105vh;
         max-width: 66.67vw;
     }
