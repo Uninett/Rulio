@@ -499,3 +499,11 @@ Modal Secondary Button
     border-color: var(--sds-color-brand-primary-strong-hover);
     color: var(--sds-color-brand-primary-strong-hover);
 }
+
+@media (max-height: 900px) {
+    .modal {
+        transform: translate(-50%, -50%) scale(0.9);
+        max-height: 105vh;
+        max-width: 66.67vw;
+    }
+}
