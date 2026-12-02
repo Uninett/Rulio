@@ -80,9 +80,12 @@ def build_policy_from_filter(
     policy_sequence: int,
     vendor: str,
     target_options: list[str] | None = None,
+    direction: str | None = None,
 ) -> Policy:
     """
     Build a Policy from a Filter and its enabled Rule rows.
+
+    direction is the interface direction ("in"/"out") the filter is applied to, or None outside an interface.
     """
     require_read_tenant(actor, tenant_id)
 
@@ -114,6 +117,7 @@ def build_policy_from_filter(
         vendor=vendor,
         target_options=target_options,
         policy_sequence=policy_sequence,
+        direction=direction,
     )
 
 
@@ -171,6 +175,7 @@ def build_policies_for_interface(
                 policy_sequence=next_sequence,
                 vendor=vendor,
                 target_options=target_options,
+                direction=direction,
             )
             policies.append(policy)
             next_sequence += 1

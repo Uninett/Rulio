@@ -22,6 +22,7 @@ from backend.services.config_generation.icmp import (
 from backend.services.config_generation.platform_capabilities import (
     PlatformCapabilities,
     get_platform_capabilities,
+    resolve_platform_direction,
     vendor_supports,
 )
 from backend.services.get import DJANGO_MODEL_MAPPING
@@ -927,11 +928,14 @@ class Policy:
         vendor: str,
         target_options: list[str] | None = None,
         policy_sequence: int = 0,
+        direction: str | None = None,
     ):
         if rules is None:
             raise ValueError("rules cannot be None")
 
         self.actor = actor
+        # Kept vendor-neutral ("in"/"out"/None) so set_vendor() can resolve it again for a new vendor.
+        self.direction = self._normalize_direction(direction)
         self.tenant_id = tenant_id
         self.name = name.strip().replace(" ", "_")
         self.vendor = vendor.lower()
@@ -997,6 +1001,7 @@ class Policy:
     def _build_filters(self, terms: list[dict]) -> list[dict]:
         """Build one filter per address family the vendor needs, each with a target from the vendor's template."""
         capabilities = get_platform_capabilities(self.vendor)
+        direction_token = self._resolve_direction_token()
         families = _find_ip_address_families({"terms": terms}, self.networks["networks"])
         if any(_matches_both_address_families(term) for term in terms):
             families |= {4, 6}
@@ -1016,12 +1021,38 @@ class Policy:
         return [
             {
                 "header": self._build_filter_header(
-                    _render_target(capabilities, name, self.target_options, family_keyword)
+                    _render_target(capabilities, name, self.target_options, family_keyword, direction_token)
                 ),
                 "terms": copy.deepcopy(terms),
             }
             for family_keyword, name in family_filters
         ]
+
+    @staticmethod
+    def _normalize_direction(direction: str | None) -> str | None:
+        """Return "in", "out" or None, raising ValueError for anything else."""
+        if direction is None:
+            return None
+
+        normalized = direction.strip().lower()
+        if normalized not in {"in", "out"}:
+            raise ValueError(f"Invalid policy direction '{direction}'. Expected 'in', 'out' or None.")
+        return normalized
+
+    def _resolve_direction_token(self) -> str | None:
+        """Return the vendor's header word for this policy's direction, or None when the vendor takes none."""
+        if not vendor_supports(self.vendor, "supports_direction"):
+            return None
+
+        direction = self.direction
+        # Defaults to 'in' because Aerleon requires a direction for windows_advfirewall and a policy built outside an
+        # interface (e.g. a filter preview) has none. Revisit if the UI gains a way to choose direction.
+        if direction is None and self.vendor == "windows_advfirewall":
+            direction = "in"
+
+        if direction is None:
+            return None
+        return resolve_platform_direction(self.vendor, direction)
 
     @staticmethod
     def _is_rule_split_warning(warning: str) -> bool:
@@ -1243,12 +1274,17 @@ def _render_target(
     name: str,
     target_options: list[str],
     family_keyword: str | None,
+    direction_token: str | None = None,
 ) -> str:
-    """Fill the vendor's target template with the filter name, extra target options and address family word."""
+    """
+    Fill the vendor's target template with the filter name, extra target options, address family word and direction
+    word. Templates without a {direction} placeholder ignore the direction word.
+    """
     rendered = capabilities.target_template.format(
         name=name,
         options=" ".join(target_options),
         af=family_keyword or "",
+        direction=direction_token or "",
     )
     return " ".join(rendered.split())
 
