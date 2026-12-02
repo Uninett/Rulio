@@ -361,6 +361,7 @@ Membership Selection
     min-width: 0;
     overflow-x: hidden;
     overflow-wrap: anywhere;
+    flex-shrink: 0;
 }
 
 .membership-list {
