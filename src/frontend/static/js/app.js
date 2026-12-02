@@ -370,17 +370,24 @@ function openDeviceInterfaceModal(button) {
     const fullUrl = params.toString() ? `${url}?${params.toString()}` : url; // If there are query parameters, adds them to the URL. Otherwise, uses the URL as-is.
     setDeviceFormSubmitDisabled(true); // Disable the device form submit button while the interface modal is open.
 
+    // The submodal container can also hold other submodals (e.g. "Create new device" opened from a device group),
+    // so the interface window is appended instead of replacing the container's contents.
+    // Any interface window that is already open is removed first, so there is never more than one.
+    const findInterfaceModal = () =>
+        document.querySelector("#submodal-container .device-interface-manager")?.closest(".draggable-modal");
+    findInterfaceModal()?.remove();
+
     // If the interface window didn't open (the request failed), Save is enabled again and the error is shown.
     // Otherwise Save would stay disabled, since it is only re-enabled when the interface window is closed.
     const handleOpenFailure = () => {
-        if (document.getElementById("submodal-container")?.childElementCount) return;
+        if (findInterfaceModal()) return;
         setDeviceFormSubmitDisabled(false);
         showModalFormError(form, "Could not open the interface window. Please try again.");
     };
 
     htmx.ajax("GET", fullUrl, {
         target: "#submodal-container",
-        swap: "innerHTML",
+        swap: "beforeend",
     }).then(handleOpenFailure, handleOpenFailure);
 }
 
@@ -1070,12 +1077,50 @@ function closeThisModal(button) {
     if (!modal) return;
 
     const isDeviceInterfaceModal = modal.querySelector(".device-interface-manager");
+    const isDeviceFormModal = modal.querySelector("#device-interface-field-input");
     modal.remove();
+
+    // The interface window belongs to the device form, so it is closed together with the device submodal.
+    if (isDeviceFormModal) {
+        document.querySelectorAll("#submodal-container .device-interface-manager").forEach((manager) => {
+            manager.closest(".draggable-modal")?.remove();
+        });
+    }
 
     if (isDeviceInterfaceModal) {
         setDeviceFormSubmitDisabled(false);
     }
+
+    updateCreateItemButtons();
 }
+
+// Submodals belong to the form that is open in the main modal, so they are closed when the main modal changes type.
+// Otherwise e.g. a "Create new device" submodal would stay open next to a new device form in the main modal.
+function closeAllSubmodals() {
+    const container = document.getElementById("submodal-container");
+    if (container) container.innerHTML = "";
+}
+
+// Only one "Create new ..." submodal can be open at a time, so the button is disabled while one is open.
+function updateCreateItemButtons() {
+    const isOpen = Boolean(document.querySelector('#submodal-container [id$="-create-item-submodal"]'));
+
+    document.querySelectorAll(".btn-create-new-object").forEach((button) => {
+        button.disabled = isOpen;
+        button.title = isOpen ? "Close the open window first." : "";
+    });
+}
+
+// Disables the button right away, so a double click can't open two submodals before the first one has loaded.
+document.body.addEventListener("htmx:beforeRequest", (event) => {
+    if (event.detail.elt?.matches?.(".btn-create-new-object")) event.detail.elt.disabled = true;
+});
+
+// Re-checks after every swap (the submodal opened, or was saved and closed) and after a failed request.
+document.body.addEventListener("htmx:afterSettle", updateCreateItemButtons);
+document.body.addEventListener("htmx:afterRequest", (event) => {
+    if (!event.detail.successful) updateCreateItemButtons();
+});
 
 
 function makeModalDraggable(modal, header) {
