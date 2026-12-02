@@ -57,8 +57,8 @@ def _build_direction_result(
         return InterfaceDirectionGenerationResult(
             success=config_result.success,
             config=config_result.config,
-            warnings=[str(warning) for warning in config_result.warnings],
-            errors=[str(error) for error in config_result.errors],
+            warnings=[warning.message for warning in config_result.warnings],
+            errors=[error.message for error in config_result.errors],
         )
     except Exception as exc:
         logger.exception(
@@ -196,18 +196,14 @@ def generate_interface_config_results(
             ),
         )
 
+    # Filters in only one direction is a normal setup, so the empty direction gets no config, warning or error.
     if not filters_on_interface_in:
-        logger.warning(
+        logger.info(
             "No filters found on interface_id=%s tenant_id=%s for inbound direction",
             interface_id,
             tenant_id,
         )
-        inbound = InterfaceDirectionGenerationResult(
-            success=False,
-            config=None,
-            warnings=[f"No filters found on interface_id={interface_id} tenant_id={tenant_id} for inbound direction"],
-            errors=[],
-        )
+        inbound = InterfaceDirectionGenerationResult(success=False, config=None, warnings=[], errors=[])
     else:
         inbound = _build_direction_result(
             actor=actor,
@@ -217,17 +213,12 @@ def generate_interface_config_results(
         )
 
     if not filters_on_interface_out:
-        logger.warning(
+        logger.info(
             "No filters found on interface_id=%s tenant_id=%s for outbound direction",
             interface_id,
             tenant_id,
         )
-        outbound = InterfaceDirectionGenerationResult(
-            success=False,
-            config=None,
-            warnings=[f"No filters found on interface_id={interface_id} tenant_id={tenant_id} for outbound direction"],
-            errors=[],
-        )
+        outbound = InterfaceDirectionGenerationResult(success=False, config=None, warnings=[], errors=[])
     else:
         outbound = _build_direction_result(
             actor=actor,
