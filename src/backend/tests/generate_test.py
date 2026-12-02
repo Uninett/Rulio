@@ -1087,9 +1087,32 @@ class TestPlatformCapabilities:
         with pytest.raises(ValueError, match="Unknown platform capability"):
             vendor_supports("juniper", "supports_teleportation")
 
+    # Expected tokens are the header words each Aerleon generator reads (checked against Aerleon 1.18.0 source).
     @pytest.mark.parametrize(
         ("vendor", "direction", "expected"),
-        [("juniper", "IN", "in"), ("gce", "out", "EGRESS"), ("msmpc", "in", "ingress")],
+        [
+            ("gce", "in", "INGRESS"),
+            ("gce", "out", "EGRESS"),
+            ("gcp_hf", "in", "INGRESS"),
+            ("gcp_hf", "out", "EGRESS"),
+            ("k8s", "in", "INGRESS"),
+            ("k8s", "out", "EGRESS"),
+            ("juniper", "in", "ingress"),
+            ("juniper", "out", "egress"),
+            ("juniperevo", "in", "ingress"),
+            ("juniperevo", "out", "egress"),
+            ("srxlo", "in", "ingress"),
+            ("srxlo", "out", "egress"),
+            ("msmpc", "in", "ingress"),
+            ("msmpc", "out", "egress"),
+            ("packetfilter", "in", "in"),
+            ("packetfilter", "out", "out"),
+            ("pcap", "in", "in"),
+            ("pcap", "out", "out"),
+            ("windows_advfirewall", "in", "in"),
+            ("windows_advfirewall", "out", "out"),
+            ("juniper", " IN ", "ingress"),
+        ],
     )
     def test_resolve_direction(self, vendor, direction, expected):
         assert resolve_platform_direction(vendor, direction) == expected

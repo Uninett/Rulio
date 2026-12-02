@@ -224,7 +224,7 @@ PLATFORM_CAPABILITIES: dict[str, PlatformCapabilities] = {
         supports_icmp_type=True,
         supports_icmp_code=True,
         supports_direction=True,
-        direction_tokens={"in": "in", "out": "out"},
+        direction_tokens={"in": "ingress", "out": "egress"},
     ),
     "juniperevo": PlatformCapabilities(
         supports_neutral_port=True,
@@ -237,7 +237,7 @@ PLATFORM_CAPABILITIES: dict[str, PlatformCapabilities] = {
         supports_icmp_type=True,
         supports_icmp_code=True,
         supports_direction=True,
-        direction_tokens={"in": "in", "out": "out"},
+        direction_tokens={"in": "ingress", "out": "egress"},
     ),
     "msmpc": PlatformCapabilities(
         supports_neutral_port=False,
@@ -407,8 +407,8 @@ PLATFORM_CAPABILITIES: dict[str, PlatformCapabilities] = {
         target_template="{name} {af} {options}",
         supports_icmp_type=True,
         supports_icmp_code=True,
-        supports_direction=False,
-        direction_tokens=None,
+        supports_direction=True,
+        direction_tokens={"in": "in", "out": "out"},
     ),
     "proxmox": PlatformCapabilities(
         supports_neutral_port=False,
@@ -447,7 +447,7 @@ PLATFORM_CAPABILITIES: dict[str, PlatformCapabilities] = {
         supports_icmp_type=True,
         supports_icmp_code=True,
         supports_direction=True,
-        direction_tokens={"in": "in", "out": "out"},
+        direction_tokens={"in": "ingress", "out": "egress"},
     ),
     "windows_advfirewall": PlatformCapabilities(
         supports_neutral_port=False,
