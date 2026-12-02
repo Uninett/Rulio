@@ -22,7 +22,8 @@ Modal
     position: fixed;
     top: 50%;
     left: 50%;
-    transform: translate(-50%, -50%);
+    --modal-scale: 1;
+    transform: translate(-50%, -50%) scale(var(--modal-scale));
     background: var(--sds-color-brand-primary-subtle);
     border-radius: var(--radius-lg);
     padding: 2rem;
@@ -33,9 +34,14 @@ Modal
     flex-direction: column;
     overflow: hidden;
     box-sizing: border-box;
-    box-shadow: rgba(0, 0, 0, 0.24) 0px 3px 8px;
+    box-shadow:
+        0 12px 32px rgba(0, 0, 0, 0.3),
+        0 2px 8px rgba(0, 0, 0, 0.15);
 }
 
+#submodal-container .modal {
+    left: calc(50% + min(3rem, 5vw));
+}
 
 /*
 ====================================================================
@@ -356,6 +362,7 @@ Membership Selection
     min-width: 0;
     overflow-x: hidden;
     overflow-wrap: anywhere;
+    flex-shrink: 0;
 }
 
 .membership-list {
@@ -493,4 +500,12 @@ Modal Secondary Button
     background-color: var(--sds-color-brand-primary-subtle-hover);
     border-color: var(--sds-color-brand-primary-strong-hover);
     color: var(--sds-color-brand-primary-strong-hover);
+}
+
+@media (max-height: 900px) {
+    .modal {
+        --modal-scale: 0.9;
+        max-height: 105vh;
+        max-width: 66.67vw;
+    }
 }

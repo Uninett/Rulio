@@ -1147,7 +1147,8 @@ function makeModalDraggable(modal, header) {
 
         modal.style.left = `${rect.left}px`;
         modal.style.top = `${rect.top}px`;
-        modal.style.transform = "none";
+        modal.style.transformOrigin = "top left";
+        modal.style.transform = "scale(var(--modal-scale, 1))";
 
         document.body.style.userSelect = "none";
     });
