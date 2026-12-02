@@ -33,9 +33,14 @@ Modal
     flex-direction: column;
     overflow: hidden;
     box-sizing: border-box;
-    box-shadow: rgba(0, 0, 0, 0.24) 0px 3px 8px;
+    box-shadow:
+        0 12px 32px rgba(0, 0, 0, 0.3),
+        0 2px 8px rgba(0, 0, 0, 0.15);
 }
 
+#submodal-container .modal {
+    left: calc(50% + min(3rem, 5vw));
+}
 
 /*
 ====================================================================
