@@ -7,6 +7,7 @@ from backend.objects.tenant_objects.filter_interface import FilterInterface
 from backend.objects.tenant_objects.interface_direction import InterfaceDirection
 from backend.services.config_generation.build import build_policies_for_interface
 from backend.services.config_generation.generate_config import generate_multi_policy_config
+from backend.services.helper_user_tenant import can_access_device
 from backend.utils.logger import set_log_level, set_up_logger
 
 logger = set_up_logger(__name__)
@@ -115,7 +116,7 @@ def generate_interface_config_results(
 
     interface_tenant_id = interface.device.tenant_id
 
-    if interface_tenant_id != tenant_id and not actor.is_superuser:
+    if not can_access_device(actor, tenant_id, interface_tenant_id):
         logger.error(
             "Interface with id=%s belongs to tenant_id=%s, but request was made for tenant_id=%s",
             interface_id,
@@ -207,7 +208,7 @@ def generate_interface_config_results(
     else:
         inbound = _build_direction_result(
             actor=actor,
-            tenant_id=tenant_id,
+            tenant_id=interface_tenant_id,
             interface_id=interface_id,
             direction="in",
         )
@@ -222,7 +223,7 @@ def generate_interface_config_results(
     else:
         outbound = _build_direction_result(
             actor=actor,
-            tenant_id=tenant_id,
+            tenant_id=interface_tenant_id,
             interface_id=interface_id,
             direction="out",
         )

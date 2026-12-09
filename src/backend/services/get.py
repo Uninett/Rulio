@@ -21,7 +21,7 @@ from backend.objects.tenant_objects.device import Device
 from backend.objects.tenant_objects.device_group import DeviceGroup
 from backend.objects.tenant_objects.interface import Interface
 from backend.objects.tenant_objects.interface_direction import InterfaceDirection
-from backend.services.helper_user_tenant import is_superadmin, require_read_tenant
+from backend.services.helper_user_tenant import can_access_device, is_superadmin, require_read_tenant
 from backend.services.serialize import serialize_rule_object
 from backend.utils.logger import set_up_logger
 from constants import GLOBAL_TENANT_ID
@@ -386,7 +386,11 @@ def get_object_by_type_and_id(actor: User, tenant_id: int, object_type: str, obj
     except model.DoesNotExist:
         raise ObjectDoesNotExist(f"{model.__name__} with ID {object_id} does not exist.")
 
-    if obj.tenant_id != int(tenant_id) and obj.tenant_id != GLOBAL_TENANT_ID and not is_superadmin(actor):
+    if isinstance(obj, (Device, Interface)):
+        owner_id = obj.device.tenant_id if isinstance(obj, Interface) else obj.tenant_id
+        if not can_access_device(actor, tenant_id, owner_id):
+            raise PermissionDenied(f"Object with ID {object_id} does not belong to tenant {tenant_id}.")
+    elif obj.tenant_id != int(tenant_id) and obj.tenant_id != GLOBAL_TENANT_ID and not is_superadmin(actor):
         raise PermissionDenied(f"Object with ID {object_id} does not belong to tenant {tenant_id}.")
 
     return obj
@@ -402,10 +406,11 @@ def get_all_rules_from_tenant(actor: User, tenant_id: int, include_global_tenant
 
 def get_all_devices_from_tenant(actor: User, tenant_id: int, include_global_tenant=True) -> QuerySet[Device]:
     require_read_tenant(actor, tenant_id)
-    if include_global_tenant:
+    if include_global_tenant and is_superadmin(actor):
         return Device.objects.filter(tenant_id__in=[tenant_id, GLOBAL_TENANT_ID])
-    else:
-        return Device.objects.filter(tenant_id=tenant_id)
+    if int(tenant_id) == GLOBAL_TENANT_ID and not is_superadmin(actor):
+        return Device.objects.none()
+    return Device.objects.filter(tenant_id=tenant_id)
 
 
 def get_all_device_groups_from_tenant(actor: User, tenant_id: int, include_global_tenant=True) -> QuerySet[DeviceGroup]:
@@ -418,8 +423,10 @@ def get_all_device_groups_from_tenant(actor: User, tenant_id: int, include_globa
 
 def get_all_interfaces_from_tenant(actor: User, tenant_id: int, include_global_tenant=True) -> QuerySet[Interface]:
     require_read_tenant(actor, tenant_id)
-    if include_global_tenant:
+    if include_global_tenant and is_superadmin(actor):
         interfaces = Interface.objects.filter(device__tenant_id__in=[tenant_id, GLOBAL_TENANT_ID])
+    elif int(tenant_id) == GLOBAL_TENANT_ID and not is_superadmin(actor):
+        interfaces = Interface.objects.none()
     else:
         interfaces = Interface.objects.filter(device__tenant_id=tenant_id)
     return interfaces.select_related("device")
@@ -427,10 +434,12 @@ def get_all_interfaces_from_tenant(actor: User, tenant_id: int, include_global_t
 
 def get_all_devices_with_tags_from_tenant(actor: User, tenant_id: int, include_global_tenant=True):
     require_read_tenant(actor, tenant_id)
-    if include_global_tenant:
+    if include_global_tenant and is_superadmin(actor):
         requested_devices = Device.objects.filter(tenant_id__in=[tenant_id, GLOBAL_TENANT_ID]).prefetch_related(
             "tag_objects__tag"
         )
+    elif int(tenant_id) == GLOBAL_TENANT_ID and not is_superadmin(actor):
+        requested_devices = Device.objects.none()
     else:
         requested_devices = Device.objects.filter(tenant_id=tenant_id).prefetch_related("tag_objects__tag")
 
@@ -467,6 +476,8 @@ def get_all_device_groups_and_devices_with_tags_from_tenant(actor: User, tenant_
     devices = Device.objects.filter(tenant_id=tenant_id).prefetch_related(
         "tag_objects__tag",
     )
+    if int(tenant_id) == GLOBAL_TENANT_ID and not is_superadmin(actor):
+        devices = devices.none()
 
     return device_groups, devices
 
@@ -475,7 +486,10 @@ def get_device_group_members(actor: User, tenant_id: int, device_group_id: int) 
     require_read_tenant(actor, tenant_id)
     if not DeviceGroup.objects.filter(id=device_group_id, tenant_id=tenant_id).exists():
         raise PermissionDenied(f"Device group with ID {device_group_id} does not exist in tenant {tenant_id}.")
-    return Device.objects.filter(tenant_id=tenant_id, devicegroupmember__device_group_id=device_group_id)
+    devices = Device.objects.filter(tenant_id=tenant_id, devicegroupmember__device_group_id=device_group_id)
+    if int(tenant_id) == GLOBAL_TENANT_ID and not is_superadmin(actor):
+        return devices.none()
+    return devices
 
 
 def get_all_interfaces_from_device(actor: User, tenant_id: int, device_id: int) -> QuerySet[Interface]:
@@ -485,7 +499,7 @@ def get_all_interfaces_from_device(actor: User, tenant_id: int, device_id: int) 
     except Device.DoesNotExist:
         raise ObjectDoesNotExist(f"Device with ID {device_id} does not exist.")
 
-    if not is_superadmin(actor) and device.tenant_id != tenant_id:
+    if not can_access_device(actor, tenant_id, device.tenant_id):
         raise PermissionDenied(f"Device with ID {device_id} does not belong to tenant {tenant_id}.")
 
     return Interface.objects.filter(device=device)
@@ -502,7 +516,7 @@ def get_all_filters_from_interface(
     if interface is None:
         raise ObjectDoesNotExist(f"Interface with ID {interface_id} does not exist.")
 
-    if not is_superadmin(actor) and interface.device.tenant_id != tenant_id:
+    if not can_access_device(actor, tenant_id, interface.device.tenant_id):
         raise PermissionDenied(f"Interface with ID {interface_id} does not belong to tenant {tenant_id}.")
     if direction == "any":
         requested_filters = Filter.objects.filter(filterinterface__interface_id=interface_id)
@@ -731,7 +745,7 @@ def get_platform_from_device(actor: User, tenant_id: int, device_id: int) -> str
     except Device.DoesNotExist:
         raise ObjectDoesNotExist(f"Device with ID {device_id} does not exist.")
 
-    if not is_superadmin(actor) and device.tenant_id != tenant_id:
+    if not can_access_device(actor, tenant_id, device.tenant_id):
         raise PermissionDenied(f"Device with ID {device_id} does not belong to tenant {tenant_id}.")
 
     return device.platform
@@ -767,13 +781,18 @@ def get_all_objects_with_certain_tag(
     }
     for tagged_object in tagged_objects:
         obj = tagged_object.content_object
-        if (
-            obj
-            and hasattr(obj, "tenant_id")
-            and (obj.tenant_id == tenant_id or (include_global_tenant and obj.tenant_id == 1))
-            or obj.__class__.__name__.lower() == "interface"
-            and obj.device.tenant_id == (tenant_id or (include_global_tenant and obj.device.tenant_id == 1))
-        ):
+        if isinstance(obj, (Device, Interface)):
+            owner_id = obj.device.tenant_id if isinstance(obj, Interface) else obj.tenant_id
+            visible = can_access_device(actor, tenant_id, owner_id) and (
+                owner_id == int(tenant_id) or (include_global_tenant and owner_id == GLOBAL_TENANT_ID)
+            )
+        else:
+            visible = bool(
+                obj
+                and hasattr(obj, "tenant_id")
+                and (obj.tenant_id == int(tenant_id) or (include_global_tenant and obj.tenant_id == GLOBAL_TENANT_ID))
+            )
+        if visible:
             result.append(
                 {
                     "object_type": obj.__class__.__name__,

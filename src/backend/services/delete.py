@@ -15,7 +15,7 @@ from backend.objects.tenant_objects.filter_interface import FilterInterface
 from backend.objects.tenant_objects.interface import Interface
 from backend.objects.tenant_objects.tenant import Tenant
 from backend.services.get import get_object_by_type_and_id
-from backend.services.helper_user_tenant import require_superadmin, require_write_tenant
+from backend.services.helper_user_tenant import can_access_device, require_superadmin, require_write_tenant
 from backend.utils.logger import set_up_logger
 
 logger = set_up_logger(__name__)
@@ -147,9 +147,8 @@ def delete_tenant(actor: User, tenant_id: int) -> None:
 @transaction.atomic
 def delete_device(actor: User, tenant_id: int, device_id: int) -> None:
     require_write_tenant(actor, tenant_id)
-    try:
-        device = Device.objects.get(id=device_id, tenant_id=tenant_id)
-    except Device.DoesNotExist:
+    device = Device.objects.filter(id=device_id).first()
+    if device is None or not can_access_device(actor, tenant_id, device.tenant_id):
         raise ValueError(f"Device with id={device_id} does not exist in tenant={tenant_id}.")
 
     device.delete()
@@ -160,9 +159,8 @@ def delete_device(actor: User, tenant_id: int, device_id: int) -> None:
 @transaction.atomic
 def delete_interface(actor: User, tenant_id: int, interface_id: int) -> None:
     require_write_tenant(actor, tenant_id)
-    try:
-        interface = Interface.objects.get(id=interface_id, device__tenant_id=tenant_id)
-    except Interface.DoesNotExist:
+    interface = Interface.objects.select_related("device").filter(id=interface_id).first()
+    if interface is None or not can_access_device(actor, tenant_id, interface.device.tenant_id):
         raise ValueError(f"Interface with id={interface_id} does not exist in tenant={tenant_id}.")
 
     interface.delete()

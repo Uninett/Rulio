@@ -19,7 +19,7 @@ from backend.services.attribute_objects.ip_parsing import (
     parse_ipv4_auto,
     parse_ipv6_auto,
 )
-from backend.services.helper_user_tenant import require_write_tenant
+from backend.services.helper_user_tenant import can_access_device, require_write_tenant
 from backend.services.validation import validation_error_message
 from backend.utils.logger import set_log_level, set_up_logger
 from constants import GLOBAL_TENANT_ID
@@ -215,8 +215,8 @@ def update_service_group(*, actor, tenant_id, service_group_id, name=None, descr
 def update_device(*, actor, tenant_id, device_id, name=None, description=None, platform=None):
     require_write_tenant(actor, tenant_id)
 
-    device = Device.objects.filter(id=device_id, tenant_id=tenant_id).first()
-    if device is None:
+    device = Device.objects.filter(id=device_id).first()
+    if device is None or not can_access_device(actor, tenant_id, device.tenant_id):
         raise PermissionDenied(f"Device with ID {device_id} does not exist in tenant {tenant_id}.")
 
     if name is not None:
@@ -286,8 +286,8 @@ def update_tag(*, actor, tenant_id, tag_id, name=None, description=None, color=N
 def update_interface(*, actor, tenant_id, interface_id, name=None, description=None, type=None, VRF=None):
     require_write_tenant(actor, tenant_id)
 
-    interface = Interface.objects.select_related("device").filter(id=interface_id, device__tenant_id=tenant_id).first()
-    if interface is None:
+    interface = Interface.objects.select_related("device").filter(id=interface_id).first()
+    if interface is None or not can_access_device(actor, tenant_id, interface.device.tenant_id):
         raise PermissionDenied(f"Interface with ID {interface_id} does not belong to tenant {tenant_id}.")
 
     if name is not None:
@@ -331,14 +331,15 @@ def update_filter_interface_sequence(*, actor, tenant_id, filter_interface, new_
     # The filter only has to be usable there: the tenant's own or a global one.
     filter_interface = (
         FilterInterface.objects.select_related("filter", "interface_direction__interface__device")
-        .filter(
-            id=filter_interface.id,
-            interface_direction__interface__device__tenant_id__in=_editable_tenant_ids(actor, tenant_id),
-            filter__tenant_id__in=[tenant_id, GLOBAL_TENANT_ID],
-        )
+        .filter(id=filter_interface.id)
         .first()
     )
-    if filter_interface is None:
+    if (
+        filter_interface is None
+        or not can_access_device(actor, tenant_id, filter_interface.interface_direction.interface.device.tenant_id)
+        or filter_interface.filter.tenant_id
+        not in [filter_interface.interface_direction.interface.device.tenant_id, GLOBAL_TENANT_ID]
+    ):
         raise PermissionDenied("Filter interface does not exist in the current tenant scope.")
 
     interface_direction = filter_interface.interface_direction
@@ -431,14 +432,15 @@ def update_filter_interface(
 
     filter_interface = (
         FilterInterface.objects.select_related("filter", "interface_direction__interface__device")
-        .filter(
-            id=filter_interface_id,
-            interface_direction__interface__device__tenant_id__in=_editable_tenant_ids(actor, tenant_id),
-            filter__tenant_id__in=[tenant_id, GLOBAL_TENANT_ID],
-        )
+        .filter(id=filter_interface_id)
         .first()
     )
-    if filter_interface is None:
+    if (
+        filter_interface is None
+        or not can_access_device(actor, tenant_id, filter_interface.interface_direction.interface.device.tenant_id)
+        or filter_interface.filter.tenant_id
+        not in [filter_interface.interface_direction.interface.device.tenant_id, GLOBAL_TENANT_ID]
+    ):
         raise PermissionDenied(f"Filter interface {filter_interface_id} does not belong to tenant {tenant_id}.")
 
     if direction is not None:

@@ -22,7 +22,7 @@ from backend.objects.tenant_objects.device_group_member import DeviceGroupMember
 from backend.objects.tenant_objects.interface import Interface
 from backend.objects.tenant_objects.interface_direction import InterfaceDirection
 from backend.services.delete import _renumber_interface_direction
-from backend.services.helper_user_tenant import is_superadmin, require_write_tenant
+from backend.services.helper_user_tenant import can_access_device, is_superadmin, require_write_tenant
 from backend.services.update import update_filter_interface_sequence
 from backend.utils.logger import set_up_logger
 from constants import GLOBAL_TENANT_ID
@@ -607,18 +607,16 @@ def add_filter_to_interface(
 ):
     require_write_tenant(actor, tenant_id)
 
+    interface = Interface.objects.select_related("device").filter(id=interface_id).first()
+    if interface is None or not can_access_device(actor, tenant_id, interface.device.tenant_id):
+        raise PermissionDenied(f"Interface with ID {interface_id} does not belong to tenant {tenant_id}.")
+
     filter_obj = Filter.objects.filter(
         id=filter_id,
-        tenant_id__in=_reference_tenant_ids(tenant_id),
+        tenant_id__in=_reference_tenant_ids(interface.device.tenant_id),
     ).first()
     if filter_obj is None:
-        raise PermissionDenied(f"Filter with ID {filter_id} does not exist in tenant {tenant_id}.")
-
-    interface = Interface.objects.filter(
-        id=interface_id, device__tenant_id__in=_editable_tenant_ids(actor, tenant_id)
-    ).first()
-    if interface is None:
-        raise PermissionDenied(f"Interface with ID {interface_id} does not belong to tenant {tenant_id}.")
+        raise PermissionDenied(f"Filter with ID {filter_id} does not exist in the interface's tenant.")
 
     if direction not in ("in", "out"):
         raise ValueError(f"Invalid direction: {direction}. Must be 'in' or 'out'.")
@@ -637,7 +635,7 @@ def add_filter_to_interface(
 
     update_filter_interface_sequence(
         actor=actor,
-        tenant_id=tenant_id,
+        tenant_id=interface.device.tenant_id,
         filter_interface=filter_interface,
         new_sequence=policy_sequence,
     )
@@ -675,17 +673,17 @@ def remove_filters_from_interface(
 ):
     require_write_tenant(actor, tenant_id)
 
+    interface = Interface.objects.select_related("device").filter(id=interface_id).first()
+    if interface is None or not can_access_device(actor, tenant_id, interface.device.tenant_id):
+        raise PermissionDenied(f"Interface with ID {interface_id} does not belong to tenant {tenant_id}.")
+
     for filter_id in filter_ids:
         filter_obj = Filter.objects.filter(
             id=filter_id,
-            tenant_id__in=_reference_tenant_ids(tenant_id),
+            tenant_id__in=_reference_tenant_ids(interface.device.tenant_id),
         ).first()
         if filter_obj is None:
             raise PermissionDenied(f"Filter with ID {filter_id} does not exist in tenant {tenant_id}.")
-
-    interface = Interface.objects.filter(id=interface_id, device__tenant_id=tenant_id).first()
-    if interface is None:
-        raise PermissionDenied(f"Interface with ID {interface_id} does not belong to tenant {tenant_id}.")
 
     for filter_id in filter_ids:
         filter_obj = Filter.objects.get(id=filter_id)
@@ -801,6 +799,11 @@ def add_tag_to_object(
 ) -> None:
     require_write_tenant(actor, tenant_id)
 
+    if isinstance(obj, (Device, Interface)):
+        owner_id = obj.device.tenant_id if isinstance(obj, Interface) else obj.tenant_id
+        if not can_access_device(actor, tenant_id, owner_id):
+            raise PermissionDenied("You do not have permission to modify this device or interface.")
+
     permitted_tenant_ids = _reference_tenant_ids(tenant_id, include_global=include_global)
     if not Tag.objects.filter(id=tag.id, tenant_id__in=permitted_tenant_ids).exists() and not is_superadmin(actor):
         raise PermissionDenied(f"Tag with ID {tag.id} does not exist in tenant {tenant_id}.")
@@ -828,6 +831,11 @@ def remove_tag_from_object(
     include_global: bool = True,
 ) -> int:
     require_write_tenant(actor, tenant_id)
+
+    if isinstance(obj, (Device, Interface)):
+        owner_id = obj.device.tenant_id if isinstance(obj, Interface) else obj.tenant_id
+        if not can_access_device(actor, tenant_id, owner_id):
+            raise PermissionDenied("You do not have permission to modify this device or interface.")
 
     permitted_tenant_ids = _reference_tenant_ids(tenant_id, include_global=include_global)
     if not Tag.objects.filter(id=tag_id, tenant_id__in=permitted_tenant_ids).exists() and not is_superadmin(actor):

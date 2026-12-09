@@ -21,6 +21,7 @@ from backend.services.get import (
     get_all_objects_from_rule,
     get_all_tags_from_object,
     get_filter_with_rules_and_tags,
+    get_object_by_type_and_id,
     get_rule_with_tags_from_tenant,
 )
 from backend.services.rule_draft import (
@@ -318,15 +319,14 @@ def build_update_modal_context(request, row_id):
         if tenant_id is None:
             return HttpResponse("No tenant selected.", status=400)
 
-        device_groups, devices = get_all_device_groups_and_devices_with_tags_from_tenant(
+        device_groups, _devices = get_all_device_groups_and_devices_with_tags_from_tenant(
             actor=request.user,
             tenant_id=tenant_id,
         )
 
         if object_type == "device":
-            device = next(
-                (item for item in devices if item.id == object_id),
-                None,
+            device = get_object_by_type_and_id(
+                actor=request.user, tenant_id=tenant_id, object_type="device", object_id=object_id
             )
 
             if device:
