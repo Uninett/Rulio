@@ -412,7 +412,7 @@ def test_save_all_saves_nothing_when_a_rule_draft_fails(draft_args, saved_filter
     assert Draft.objects.filter(user=draft_args["actor"], scope=RULE_DRAFT_SCOPE).count() == 2
 
 
-def test_save_all_reports_a_model_check_on_a_rule(superuser, draft_args):
+def test_save_all_skips_a_tag_from_another_tenant_on_a_global_rule(superuser, draft_args):
     global_filter = create_filter(actor=superuser, tenant_id=GLOBAL_TENANT_ID, name="global-filter", description="")
     global_rule = create_rule(
         actor=superuser,
@@ -426,16 +426,15 @@ def test_save_all_reports_a_model_check_on_a_rule(superuser, draft_args):
         hit_count=0,
     )
     tag = create_tag(actor=superuser, tenant_id=draft_args["tenant_id"], name="tenant-tag", description="")
-    # Written directly, as it can't be saved: a tenant tag on a global rule, which the model check rejects.
+    # Written directly, as staging refuses it: a tenant tag on a global rule.
     changes = empty_rule_changes()
     changes["updated"][saved_rule_key(global_rule.id)] = rule_fields("global-rule", tag_ids=[tag.id])
     store_changes(draft_args["actor"], draft_args["tenant_id"], RULE_DRAFT_SCOPE, global_filter.id, changes)
 
-    with pytest.raises(FilterDraftError, match="Filter 'global-filter': .*same tenant"):
-        apply_all_drafts(**draft_args)
+    apply_all_drafts(**draft_args)
 
     assert not global_rule.get_tags().exists()
-    assert Draft.objects.filter(scope=RULE_DRAFT_SCOPE, scope_id=global_filter.id).exists()
+    assert not Draft.objects.filter(scope=RULE_DRAFT_SCOPE, scope_id=global_filter.id).exists()
 
 
 def test_save_all_reports_a_rule_name_taken_since_staging(draft_args, saved_filters):
