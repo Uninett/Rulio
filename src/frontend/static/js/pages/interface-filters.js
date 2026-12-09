@@ -474,3 +474,35 @@ function handleGenerateConfigButtonClick(event) {
         console.error(error);
     });
 }
+
+/*
+====================================================================
+Event Listeners
+====================================================================
+*/
+
+document.addEventListener("click", handleGenerateConfigButtonClick);
+
+document.addEventListener("click", function (event) {
+    if (!interfaceFiltersDirty) return;
+
+    const link = event.target.closest("a[href]");
+    if (!link || link.target === "_blank") return;
+    if (event.defaultPrevented || event.button !== 0) return;
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+
+    const proceed = confirm("You have unsaved filter changes that haven't been saved. Leave this page anyway?");
+    if (!proceed) {
+        event.preventDefault();
+        return;
+    }
+
+    // Confirmed via the custom dialog above; suppress the native beforeunload prompt for this navigation.
+    interfaceFiltersDirty = false;
+});
+
+window.addEventListener("beforeunload", function (event) {
+    if (!interfaceFiltersDirty) return;
+
+    event.preventDefault();
+});

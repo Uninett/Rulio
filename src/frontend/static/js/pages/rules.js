@@ -208,3 +208,19 @@ function toggleRuleEnabled(button) {
     button.disabled = true;
     postDraftAction(button.dataset.toggleUrl, document.getElementById("rules-table"));
 }
+
+/*
+====================================================================
+Event Listeners
+====================================================================
+*/
+
+document.addEventListener("DOMContentLoaded", function () {
+    initializeRuleRowDragAndDrop(document);
+});
+
+document.addEventListener("htmx:afterSwap", function (event) {
+    initializeRuleRowDragAndDrop(event.target);
+});
+
+document.addEventListener("htmx:afterSettle", restoreRecentlyDroppedRuleRow);
