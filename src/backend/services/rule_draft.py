@@ -12,15 +12,15 @@ from backend.objects.filters.rule import Rule
 from backend.services.delete import delete_rule, remove_tag_from_object
 from backend.services.draft import (
     DraftError,
-    added_entry,
+    build_ordered_changeset,
     changes_pending,
-    compared_entry,
+    current_order,
+    default_order,
     discard_draft,
     effective_fields,
-    empty_changes,
+    empty_ordered_changes,
     get_changes,
     get_draft,
-    removed_entry,
     require_editable_row,
     require_rows_still_exist,
     saved_key,
@@ -222,8 +222,10 @@ Writing Rules
 """
 
 
-def create_rule_from_fields(*, actor, tenant_id: int, filter_obj: Filter, fields: dict) -> Rule:
-    resolved = resolve_rule_objects(fields, tenant_id)
+def create_rule_from_fields(*, actor, filter_obj: Filter, fields: dict) -> Rule:
+    rule_tenant_id = filter_obj.tenant_id
+    require_write_tenant(actor, rule_tenant_id)
+    resolved = resolve_rule_objects(fields, rule_tenant_id)
 
     rule = create_rule(
         actor=actor,
@@ -232,7 +234,7 @@ def create_rule_from_fields(*, actor, tenant_id: int, filter_obj: Filter, fields
         action=fields["action"],
         log_type=fields["log_type"],
         filter=filter_obj,
-        tenant_id=tenant_id,
+        tenant_id=rule_tenant_id,
         hit_count=0,
         enable=fields["enable"],
     )
@@ -241,20 +243,22 @@ def create_rule_from_fields(*, actor, tenant_id: int, filter_obj: Filter, fields
         if resolved[field]:
             add_objects_to_rule(
                 actor=actor,
-                tenant_id=tenant_id,
+                tenant_id=rule_tenant_id,
                 rule_id=rule.id,
                 match_type=match_type,
                 objects=resolved[field],
             )
 
-    for tag in Tag.objects.filter(id__in=fields["tag_ids"], tenant_id__in=[tenant_id, GLOBAL_TENANT_ID]):
-        add_tag_to_object(actor=actor, tenant_id=tenant_id, tag=tag, obj=rule)
+    for tag in Tag.objects.filter(id__in=fields["tag_ids"], tenant_id__in=[rule_tenant_id, GLOBAL_TENANT_ID]):
+        add_tag_to_object(actor=actor, tenant_id=rule_tenant_id, tag=tag, obj=rule)
 
     return rule
 
 
-def write_rule_fields(*, actor, tenant_id: int, rule: Rule, fields: dict) -> None:
-    resolved = resolve_rule_objects(fields, tenant_id)
+def write_rule_fields(*, actor, rule: Rule, fields: dict) -> None:
+    rule_tenant_id = rule.tenant_id
+    require_write_tenant(actor, rule_tenant_id)
+    resolved = resolve_rule_objects(fields, rule_tenant_id)
 
     rule.name = fields["name"]
     rule.description = fields["description"]
@@ -267,7 +271,7 @@ def write_rule_fields(*, actor, tenant_id: int, rule: Rule, fields: dict) -> Non
     for match_type in ("source", "destination"):
         update_objects_in_rule(
             actor=actor,
-            tenant_id=tenant_id,
+            tenant_id=rule_tenant_id,
             rule_id=rule.id,
             match_type=match_type,
             objects=[
@@ -278,20 +282,22 @@ def write_rule_fields(*, actor, tenant_id: int, rule: Rule, fields: dict) -> Non
             ],
         )
 
-    current_tags = get_all_tags_from_object(actor=actor, tenant_id=tenant_id, object_id=rule.id, object_type="rule")
+    current_tags = get_all_tags_from_object(
+        actor=actor, tenant_id=rule_tenant_id, object_id=rule.id, object_type="rule"
+    )
     current_tag_ids = {tag.id for tag in current_tags}
     submitted_tag_ids = set(fields["tag_ids"])
 
     for tag in Tag.objects.filter(
         id__in=submitted_tag_ids - current_tag_ids,
-        tenant_id__in=[tenant_id, GLOBAL_TENANT_ID],
+        tenant_id__in=[rule_tenant_id, GLOBAL_TENANT_ID],
     ):
-        add_tag_to_object(actor=actor, tenant_id=tenant_id, tag=tag, obj=rule)
+        add_tag_to_object(actor=actor, tenant_id=rule_tenant_id, tag=tag, obj=rule)
 
     for tag_id in current_tag_ids - submitted_tag_ids:
         remove_tag_from_object(
             actor=actor,
-            tenant_id=tenant_id,
+            tenant_id=rule_tenant_id,
             object_id=rule.id,
             object_type="rule",
             tag_id=tag_id,
@@ -361,8 +367,7 @@ Draft Storage
 
 
 def empty_rule_changes() -> dict:
-    # order is the full row order (None when unchanged), and moved lists the rows the user dragged.
-    return {**empty_changes(), "order": None, "moved": []}
+    return empty_ordered_changes()
 
 
 def get_rule_draft(actor, tenant_id: int, filter_id: int) -> Draft | None:
@@ -392,22 +397,9 @@ Draft State
 """
 
 
-def _default_order(baseline: list[dict], changes: dict) -> list[str]:
-    deleted = set(changes["deleted"])
-    return [rule["key"] for rule in baseline if rule["key"] not in deleted] + list(changes["created"])
-
-
-# The row order with the draft applied. Rows added or removed since the order was stored are
-# placed as in the default order, so a stale order never hides or duplicates a rule.
+# The row order with the draft applied (see current_order in backend.services.draft).
 def current_rule_order(baseline: list[dict], changes: dict) -> list[str]:
-    default_order = _default_order(baseline, changes)
-    if changes["order"] is None:
-        return default_order
-
-    visible = set(default_order)
-    stored = [key for key in changes["order"] if key in visible]
-    stored_keys = set(stored)
-    return stored + [key for key in default_order if key not in stored_keys]
+    return current_order(baseline, changes)
 
 
 def _load_rule_state(actor, tenant_id: int, filter_id: int):
@@ -420,19 +412,14 @@ def _load_rule_state(actor, tenant_id: int, filter_id: int):
     return baseline, baseline_by_key, get_rule_changes(actor, tenant_id, filter_id)
 
 
-# Rule names are unique within a filter. The names are checked as the user sees them with the draft applied,
-# plus saved rules in the filter the user can't see (other tenants), which the database constraint also counts.
-def _require_unique_name(name: str, key: str | None, filter_id: int, baseline: list[dict], changes: dict) -> None:
+# Rule names are unique within a filter. The names are checked as the user sees them with the draft applied.
+def _require_unique_name(name: str, key: str | None, baseline: list[dict], changes: dict) -> None:
     error = RuleDraftError("A rule with this name already exists in this filter.")
     baseline_by_key = {rule["key"]: rule for rule in baseline}
 
     for other_key in current_rule_order(baseline, changes):
         if other_key != key and effective_fields(other_key, baseline_by_key, changes)["name"] == name:
             raise error
-
-    hidden_rules = Rule.objects.filter(filter_id=filter_id).exclude(id__in=[rule["rule_id"] for rule in baseline])
-    if hidden_rules.filter(name=name).exists():
-        raise error
 
 
 """
@@ -446,8 +433,10 @@ def stage_rule_create(*, actor, tenant_id: int, filter_id: int, fields: dict) ->
     require_write_tenant(actor, tenant_id)
     baseline, _baseline_by_key, changes = _load_rule_state(actor, tenant_id, filter_id)
 
-    validate_rule_fields(fields, tenant_id)
-    _require_unique_name(fields["name"], None, filter_id, baseline, changes)
+    filter_obj = Filter.objects.get(id=filter_id)
+    require_write_tenant(actor, filter_obj.tenant_id)
+    validate_rule_fields(fields, filter_obj.tenant_id)
+    _require_unique_name(fields["name"], None, baseline, changes)
 
     key = stage_create(changes, "rule", fields)
 
@@ -460,8 +449,8 @@ def stage_rule_update(*, actor, tenant_id: int, filter_id: int, key: str, fields
     baseline, baseline_by_key, changes = _load_rule_state(actor, tenant_id, filter_id)
     require_editable_row(actor, key, baseline_by_key, changes, "rule")
 
-    validate_rule_fields(fields, tenant_id)
-    _require_unique_name(fields["name"], key, filter_id, baseline, changes)
+    validate_rule_fields(fields, baseline_by_key[key]["tenant_id"])
+    _require_unique_name(fields["name"], key, baseline, changes)
 
     set_row_fields(key, fields, baseline_by_key, changes)
     _store_rule_changes(actor, tenant_id, filter_id, changes)
@@ -487,7 +476,7 @@ def stage_rule_delete(*, actor, tenant_id: int, filter_id: int, key: str) -> Non
     stage_delete(changes, key)
 
     # Deleting the only moved rule can leave the saved order, so nothing is moved any more.
-    if changes["order"] == _default_order(baseline, changes):
+    if changes["order"] == default_order(baseline, changes):
         changes["order"] = None
         changes["moved"] = []
 
@@ -503,7 +492,7 @@ def stage_rule_order(*, actor, tenant_id: int, filter_id: int, order: list[str],
     if sorted(order) != sorted(current_rule_order(baseline, changes)):
         raise RuleDraftError("The rule list has changed. Refresh the page and try again.")
 
-    if order == _default_order(baseline, changes):
+    if order == default_order(baseline, changes):
         # Dragged back to the saved order, so nothing is moved any more.
         changes["order"] = None
         changes["moved"] = []
@@ -525,50 +514,7 @@ Changeset (the differences between the saved rules and the draft)
 # Builds one entry per rule, in display order. Removed rules are placed where they were in the saved order.
 # Entries only hold plain values, so the changeset can be stored as JSON.
 def build_rule_changeset(baseline: list[dict], changes: dict) -> list[dict]:
-    baseline_by_key = {rule["key"]: rule for rule in baseline}
-    baseline_sequence = {rule["key"]: index for index, rule in enumerate(baseline, start=1)}
-    order = current_rule_order(baseline, changes)
-    visible = set(order)
-    moved = set(changes["moved"])
-
-    # Each removed rule is shown just before the next saved rule that is still there.
-    removed_before = {}
-    pending_removed = []
-    for rule in baseline:
-        if rule["key"] in visible:
-            if pending_removed:
-                removed_before[rule["key"]] = pending_removed
-                pending_removed = []
-        else:
-            pending_removed.append(rule["key"])
-    trailing_removed = pending_removed
-
-    def removed_rule_entry(key):
-        entry = removed_entry(key, baseline_by_key[key]["fields"])
-        return {**entry, "sequence": None, "previous_sequence": baseline_sequence[key], "moved": False}
-
-    changeset = []
-    for sequence, key in enumerate(order, start=1):
-        changeset.extend(removed_rule_entry(removed_key) for removed_key in removed_before.get(key, []))
-
-        if key in changes["created"]:
-            entry = added_entry(key, changes["created"][key])
-            changeset.append({**entry, "sequence": sequence, "previous_sequence": None, "moved": False})
-            continue
-
-        previous_fields = baseline_by_key[key]["fields"]
-        entry = compared_entry(key, changes["updated"].get(key, previous_fields), previous_fields, RULE_FIELDS)
-        # A sequence change only counts for the rule that was dragged, not the rules it pushed along.
-        was_moved = key in moved and sequence != baseline_sequence[key]
-        if was_moved:
-            entry["status"] = "changed"
-
-        changeset.append(
-            {**entry, "sequence": sequence, "previous_sequence": baseline_sequence[key], "moved": was_moved}
-        )
-
-    changeset.extend(removed_rule_entry(removed_key) for removed_key in trailing_removed)
-    return changeset
+    return build_ordered_changeset(baseline, changes, RULE_FIELDS)
 
 
 """
@@ -576,26 +522,6 @@ def build_rule_changeset(baseline: list[dict], changes: dict) -> list[dict]:
 Saving
 ====================================================================
 """
-
-
-# The final order of every rule in the filter. Rules the user can't see (other tenants) keep their place:
-# each stays right after the visible rule it followed in the saved order, or first if no visible rule came before it.
-def _place_hidden_rules(
-    saved_ids: list[int], visible_saved_ids: set[int], deleted_ids: set[int], visible_order: list[int]
-) -> list[int]:
-    hidden_after = {}
-    anchor = None
-    for rule_id in saved_ids:
-        if rule_id not in visible_saved_ids:
-            hidden_after.setdefault(anchor, []).append(rule_id)
-        elif rule_id not in deleted_ids:
-            anchor = rule_id
-
-    ordered_ids = list(hidden_after.get(None, []))
-    for rule_id in visible_order:
-        ordered_ids.append(rule_id)
-        ordered_ids.extend(hidden_after.get(rule_id, []))
-    return ordered_ids
 
 
 # Writes the whole draft in one transaction, so either every change is saved or none are.
@@ -610,38 +536,31 @@ def apply_rule_draft(*, actor, tenant_id: int, filter_id: int) -> None:
     filter_obj = Filter.objects.filter(id=filter_id, tenant_id__in=[tenant_id, GLOBAL_TENANT_ID]).first()
     if filter_obj is None:
         raise RuleDraftError("The filter no longer exists.")
+    require_write_tenant(actor, filter_obj.tenant_id)
 
     baseline, baseline_by_key, changes = _load_rule_state(actor, tenant_id, filter_id)
-    # Read before the deletes below, since rules other tenants own are placed relative to the saved order.
-    saved_ids = list(
-        Rule.objects.filter(filter=filter_obj).order_by("rule_sequence", "id").values_list("id", flat=True)
-    )
+    if Rule.objects.filter(filter=filter_obj).exclude(tenant_id=filter_obj.tenant_id).exists():
+        raise RuleDraftError("Every rule must belong to the same tenant as its filter.")
 
     require_rows_still_exist(actor, changes, baseline_by_key, "rule")
 
     for key in changes["deleted"]:
-        delete_rule(actor, tenant_id, baseline_by_key[key]["rule_id"])
+        delete_rule(actor, baseline_by_key[key]["tenant_id"], baseline_by_key[key]["rule_id"])
 
     for key, fields in changes["updated"].items():
         rule = Rule.objects.get(id=baseline_by_key[key]["rule_id"])
-        write_rule_fields(actor=actor, tenant_id=tenant_id, rule=rule, fields=fields)
+        write_rule_fields(actor=actor, rule=rule, fields=fields)
 
     created_ids = {}
     for key, fields in changes["created"].items():
-        rule = create_rule_from_fields(actor=actor, tenant_id=tenant_id, filter_obj=filter_obj, fields=fields)
+        rule = create_rule_from_fields(actor=actor, filter_obj=filter_obj, fields=fields)
         created_ids[key] = rule.id
 
     if changes["order"] is not None or changes["created"] or changes["deleted"]:
-        visible_order = [
+        ordered_ids = [
             created_ids[key] if key in created_ids else baseline_by_key[key]["rule_id"]
             for key in current_rule_order(baseline, changes)
         ]
-        ordered_ids = _place_hidden_rules(
-            saved_ids,
-            visible_saved_ids={rule["rule_id"] for rule in baseline},
-            deleted_ids={baseline_by_key[key]["rule_id"] for key in changes["deleted"]},
-            visible_order=visible_order,
-        )
         for sequence, rule_id in enumerate(ordered_ids, start=1):
             Rule.objects.filter(id=rule_id).exclude(rule_sequence=sequence).update(rule_sequence=sequence)
 

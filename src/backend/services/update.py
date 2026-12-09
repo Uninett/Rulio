@@ -469,6 +469,9 @@ def _reorder_rules_after_removal(rule, old_filter_id, old_sequence):
 
 @transaction.atomic
 def _insert_rule_into_filter(rule, target_filter, new_sequence):
+    if rule.tenant_id != target_filter.tenant_id:
+        raise ValueError("A rule must belong to the same tenant as its filter.")
+
     target_rules = Rule.objects.filter(filter=target_filter).order_by("rule_sequence")
     if new_sequence < 1 or new_sequence > target_rules.count() + 1:
         raise ValueError(f"New sequence {new_sequence} is out of bounds for filter with id={target_filter.id}.")
@@ -579,6 +582,8 @@ def update_rule(
         ).first()
         if validated_filter is None:
             raise PermissionDenied(f"Filter with ID {filter.id} does not exist in tenant {tenant_id}.")
+        if validated_filter.tenant_id != rule.tenant_id:
+            raise ValueError("A rule must belong to the same tenant as its filter.")
         target_filter = validated_filter
         rule.filter = validated_filter
 

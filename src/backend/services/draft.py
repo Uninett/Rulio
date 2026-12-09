@@ -225,6 +225,86 @@ def build_changeset(baseline: list[dict], changes: dict, field_names) -> list[di
 
 """
 ====================================================================
+Ordered Rows (pages whose rows can be reordered, e.g. rules)
+====================================================================
+"""
+
+
+# order is the full row order (None when unchanged), and moved lists the rows the user dragged.
+def empty_ordered_changes() -> dict:
+    return {**empty_changes(), "order": None, "moved": []}
+
+
+# The order before any reordering: the saved rows that are kept, then the created rows.
+def default_order(baseline: list[dict], changes: dict) -> list[str]:
+    deleted = set(changes["deleted"])
+    return [row["key"] for row in baseline if row["key"] not in deleted] + list(changes["created"])
+
+
+# The row order with the draft applied. Rows added or removed since the order was stored are
+# placed as in the default order, so a stale order never hides or duplicates a row.
+def current_order(baseline: list[dict], changes: dict) -> list[str]:
+    order = default_order(baseline, changes)
+    if changes["order"] is None:
+        return order
+
+    visible = set(order)
+    stored = [key for key in changes["order"] if key in visible]
+    stored_keys = set(stored)
+    return stored + [key for key in order if key not in stored_keys]
+
+
+# Builds one entry per row, in display order, with its sequence ("sequence" is None for removed rows).
+# Removed rows are placed where they were in the saved order.
+def build_ordered_changeset(baseline: list[dict], changes: dict, field_names) -> list[dict]:
+    baseline_by_key = {row["key"]: row for row in baseline}
+    baseline_sequence = {row["key"]: index for index, row in enumerate(baseline, start=1)}
+    order = current_order(baseline, changes)
+    visible = set(order)
+    moved = set(changes["moved"])
+
+    # Each removed row is shown just before the next saved row that is still there.
+    removed_before = {}
+    pending_removed = []
+    for row in baseline:
+        if row["key"] in visible:
+            if pending_removed:
+                removed_before[row["key"]] = pending_removed
+                pending_removed = []
+        else:
+            pending_removed.append(row["key"])
+    trailing_removed = pending_removed
+
+    def removed_row_entry(key):
+        entry = removed_entry(key, baseline_by_key[key]["fields"])
+        return {**entry, "sequence": None, "previous_sequence": baseline_sequence[key], "moved": False}
+
+    changeset = []
+    for sequence, key in enumerate(order, start=1):
+        changeset.extend(removed_row_entry(removed_key) for removed_key in removed_before.get(key, []))
+
+        if key in changes["created"]:
+            entry = added_entry(key, changes["created"][key])
+            changeset.append({**entry, "sequence": sequence, "previous_sequence": None, "moved": False})
+            continue
+
+        previous_fields = baseline_by_key[key]["fields"]
+        entry = compared_entry(key, changes["updated"].get(key, previous_fields), previous_fields, field_names)
+        # A sequence change only counts for the row that was dragged, not the rows it pushed along.
+        was_moved = key in moved and sequence != baseline_sequence[key]
+        if was_moved:
+            entry["status"] = "changed"
+
+        changeset.append(
+            {**entry, "sequence": sequence, "previous_sequence": baseline_sequence[key], "moved": was_moved}
+        )
+
+    changeset.extend(removed_row_entry(removed_key) for removed_key in trailing_removed)
+    return changeset
+
+
+"""
+====================================================================
 Saving
 ====================================================================
 """

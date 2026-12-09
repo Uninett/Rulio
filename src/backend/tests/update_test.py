@@ -2,12 +2,17 @@ import inspect
 import ipaddress
 
 import pytest
+from django.contrib.auth import get_user_model
+from django.core.exceptions import PermissionDenied
 
 from backend.objects.filters.rule import Rule
 from backend.objects.tenant_objects.filter_interface import FilterInterface
 from backend.objects.tenant_objects.interface_direction import InterfaceDirection
+from backend.objects.tenant_objects.tenant import Tenant
+from backend.objects.tenant_objects.tenant_user_member import TenantUserMember
 from backend.services.filter_objects.create_filter_objects import create_filter
 from backend.services.membership import add_filter_to_interface
+from backend.services.tenant_objects.create_tenant_objects import create_device, create_interface
 from backend.services.update import (
     update_address,
     update_address_group,
@@ -21,6 +26,7 @@ from backend.services.update import (
     update_service_group,
     update_tag,
 )
+from constants import GLOBAL_TENANT_ID
 
 
 def convert_ipv4_to_ipv6(ipv4_network):
@@ -534,6 +540,29 @@ class TestUpdate:
         remaining_rules = list(Rule.objects.filter(filter_id=original_filter_id).order_by("rule_sequence"))
         assert [rule.rule_sequence for rule in remaining_rules] == [1]
 
+    def test_update_rule_can_not_move_rule_to_a_filter_owned_by_another_tenant(
+        self, superuser, request_with_session, sample_rules
+    ):
+        rule = sample_rules[0]
+        other_filter = create_filter(
+            actor=superuser,
+            tenant_id=GLOBAL_TENANT_ID,
+            name="Global_Rule_Filter",
+            description="",
+        )
+
+        with pytest.raises(ValueError, match="same tenant as its filter"):
+            update_rule(
+                actor=superuser,
+                tenant_id=request_with_session.tenant_id,
+                rule_id=rule.id,
+                filter=other_filter,
+                rule_sequence=1,
+            )
+
+        rule.refresh_from_db()
+        assert rule.filter_id != other_filter.id
+
     def test_superuser_can_attach_filter_to_interface(self, request_with_session, sample_interfaces):
         interface = sample_interfaces[0]
         filter_obj = create_filter(
@@ -645,3 +674,117 @@ class TestUpdate:
         assert first_link.policy_sequence == 2
         assert second_link.policy_sequence == 1
         assert third_link.policy_sequence == 3
+
+
+"""
+====================================================================
+Linking filters to interfaces: who may link which filter
+====================================================================
+"""
+
+
+# A tenant with an interface, and a user with the given role in it (or no role).
+@pytest.fixture
+def tenant_interface(db, create_testing_tenant, superuser):
+    def make(role, username):
+        tenant = Tenant.objects.create(tenant_name=f"{username} tenant")
+        user = get_user_model().objects.create_user(username=username, password="x")
+        if role:
+            TenantUserMember.objects.create(user=user, tenant=tenant, role=role)
+        device = create_device(
+            actor=superuser, tenant_id=tenant.id, name=f"{username}-device", platform="juniper", description=""
+        )
+        interface = create_interface(
+            actor=superuser, tenant_id=tenant.id, name="ge-0/0/0", description="", device_id=device.id, type=""
+        )
+        return tenant, user, interface
+
+    return make
+
+
+def link(actor, tenant_id, filter_obj, interface):
+    return add_filter_to_interface(
+        actor=actor,
+        tenant_id=tenant_id,
+        filter_id=filter_obj.id,
+        interface_id=interface.id,
+        policy_sequence=1,
+        enable=True,
+        direction="in",
+    )
+
+
+def test_a_tenant_admin_can_link_a_global_filter_to_their_interface(superuser, tenant_interface):
+    tenant, admin, interface = tenant_interface(TenantUserMember.TenantRole.ADMIN, "link-global-admin")
+    global_filter = create_filter(actor=superuser, tenant_id=GLOBAL_TENANT_ID, name="link-global", description="")
+
+    link(admin, tenant.id, global_filter, interface)
+
+    assert FilterInterface.objects.filter(interface=interface, filter=global_filter, policy_sequence=1).exists()
+
+
+def test_a_tenant_admin_can_update_a_global_filter_link_on_their_interface(superuser, tenant_interface):
+    tenant, admin, interface = tenant_interface(TenantUserMember.TenantRole.ADMIN, "update-global-admin")
+    global_filter = create_filter(actor=superuser, tenant_id=GLOBAL_TENANT_ID, name="update-global", description="")
+    link(admin, tenant.id, global_filter, interface)
+    filter_interface = FilterInterface.objects.get(interface=interface, filter=global_filter)
+
+    updated_link = update_filter_interface(
+        actor=admin,
+        tenant_id=tenant.id,
+        filter_interface_id=filter_interface.id,
+        policy_sequence=1,
+        enable=False,
+    )
+
+    assert updated_link.enable is False
+
+
+def test_a_tenant_admin_can_link_their_own_filter(tenant_interface):
+    tenant, admin, interface = tenant_interface(TenantUserMember.TenantRole.ADMIN, "link-own-admin")
+    own_filter = create_filter(actor=admin, tenant_id=tenant.id, name="link-own", description="")
+
+    link(admin, tenant.id, own_filter, interface)
+
+    assert FilterInterface.objects.filter(interface=interface, filter=own_filter).exists()
+
+
+def test_a_user_without_write_access_can_not_link_a_global_filter(superuser, tenant_interface):
+    tenant, member, interface = tenant_interface(TenantUserMember.TenantRole.MEMBER, "link-global-member")
+    global_filter = create_filter(actor=superuser, tenant_id=GLOBAL_TENANT_ID, name="link-global-ro", description="")
+
+    with pytest.raises(PermissionDenied):
+        link(member, tenant.id, global_filter, interface)
+
+    assert not FilterInterface.objects.filter(interface=interface).exists()
+
+
+def test_a_filter_from_another_tenant_can_not_be_linked(superuser, tenant_interface):
+    tenant, admin, interface = tenant_interface(TenantUserMember.TenantRole.ADMIN, "link-other-admin")
+    other_tenant = Tenant.objects.create(tenant_name="link-other tenant")
+    other_filter = create_filter(actor=superuser, tenant_id=other_tenant.id, name="link-other", description="")
+
+    with pytest.raises(PermissionDenied):
+        link(admin, tenant.id, other_filter, interface)
+
+    assert not FilterInterface.objects.filter(interface=interface).exists()
+
+
+def test_a_tenant_admin_can_not_link_to_an_interface_of_another_tenant(superuser, tenant_interface):
+    tenant, admin, _interface = tenant_interface(TenantUserMember.TenantRole.ADMIN, "link-iface-admin")
+    other_tenant, _other_user, other_interface = tenant_interface(None, "link-iface-other")
+    global_filter = create_filter(actor=superuser, tenant_id=GLOBAL_TENANT_ID, name="link-global-x", description="")
+
+    with pytest.raises(PermissionDenied):
+        link(admin, tenant.id, global_filter, other_interface)
+
+    link(superuser, other_tenant.id, global_filter, other_interface)
+    filter_interface = FilterInterface.objects.get(interface=other_interface, filter=global_filter)
+
+    with pytest.raises(PermissionDenied):
+        update_filter_interface(
+            actor=admin,
+            tenant_id=tenant.id,
+            filter_interface_id=filter_interface.id,
+            enable=False,
+        )
