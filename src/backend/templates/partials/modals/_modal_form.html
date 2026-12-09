@@ -40,34 +40,34 @@
                         </div>
 
                         {% if modal_object_type != "tags" %}
-                        {% if not modal_is_submodal %}
+                        {% if not modal_is_submodal or modal_submodal_mode == "create_item" %}
                         <div class="form-group form-description">
-                            <label for="description">Tags</label>
-                            {% include "partials/search/_modal_search.html" with search_results=search_results %}
+                            <label>Tags</label>
+                            {% include "partials/search/_modal_tag_search.html" with search_results=search_results %}
                         </div>
 
                         <div class="form-group form-description">
                             <label></label>
                             <div>
-                                <div class="modal-tag-list" id="modalTagList">
+                                <div class="modal-tag-list">
                                     {% if object_tags %}
                                     {% for tag in object_tags %}
                                     <span class="tag-pill modal-tag-item" style="--tag-color: {{ tag.color }}"
                                         data-tag-id="{{ tag.id }}">
                                         {{ tag.name }}
                                         <button type="button" class="btn-reset center-box modal-tag-remove"
-                                            onclick="removeTagFromModal('{{ tag.id }}')">
+                                            aria-label="Remove tag">
                                             <img class="btn-icon cancel-icon" src="{% static 'images/cancel.svg' %}"
                                                 alt="" aria-hidden="true">
                                         </button>
                                     </span>
                                     {% endfor %}
                                     {% else %}
-                                    <p id="noTagsMessage">No tags added.</p>
+                                    <p class="no-tags-message">No tags added.</p>
                                     {% endif %}
                                 </div>
 
-                                <div id="modalTagInputs">
+                                <div class="modal-tag-inputs">
                                     {% if object_tags %}
                                     {% for tag in object_tags %}
                                     <input type="hidden" name="tag_ids" value="{{ tag.id }}">
