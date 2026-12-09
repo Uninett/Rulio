@@ -127,14 +127,17 @@ def csrf_token(request):
 @api.get(
     "/set_tenant",
     tags=["Debugging"],
-    response={200: dict, 404: MessageSchema},
+    response={200: dict, 403: MessageSchema, 404: MessageSchema},
 )
 def set_tenant(request, tenant_id: str):
     try:
-        Tenant.objects.get(id=tenant_id)
+        tenant = Tenant.objects.get(id=tenant_id)
     except Tenant.DoesNotExist:
         logger.warning(f"Tried to set tenant_id={tenant_id}, but it does not exist.")
         return Status(404, {"status": "error", "message": f"Tenant with id {tenant_id} does not exist."})
+    if not can_read_tenant(request.user, tenant):
+        logger.warning(f"User {request.user} tried to set tenant_id={tenant_id}, but is not a member of it.")
+        return Status(403, {"status": "error", "message": f"You are not a member of tenant {tenant_id}."})
     request.session["current_tenant_id"] = tenant_id
     request.session.modified = True
     logger.info(f"Tenant ID set to {tenant_id} in session")
@@ -1672,7 +1675,9 @@ def who_am_i(request):
                 "id": request.user.id,
                 "current_tenant_id": request.session.get("current_tenant_id"),
                 "is_superuser": request.user.is_superuser,
-                "permissions": TenantUserMember.objects.filter(user_id=request.user.id).values_list("role", flat=True)
+                "permissions": list(
+                    TenantUserMember.objects.filter(user_id=request.user.id).values_list("role", flat=True)
+                )
                 if not request.user.is_superuser
                 else ["superadmin"],
             },
@@ -1689,7 +1694,7 @@ def who_am_i(request):
     )
 
 
-@api.get("/get_users", tags=["User Management"], response={200: dict})
+@api.get("/get_users", tags=["User Management"], response={200: dict, 403: MessageSchema})
 @require_superadmind
 def get_users(request):
     users = []
@@ -1705,7 +1710,7 @@ def get_users(request):
     return Status(200, {"status": "success", "users": users})
 
 
-@api.post("/create_user", tags=["User Management"], auth=None, response={200: dict, 400: dict})
+@api.post("/create_user", tags=["User Management"], auth=None, response={200: dict, 400: dict, 403: MessageSchema})
 @require_superadmind
 def create_user(request, payload: CreateUserSchema):
     if User.objects.filter(username=payload.username).exists():
@@ -1737,7 +1742,7 @@ def create_user(request, payload: CreateUserSchema):
     )
 
 
-@api.delete("/delete_user", tags=["User Management"], response={200: dict, 400: dict})
+@api.delete("/delete_user", tags=["User Management"], response={200: dict, 400: dict, 403: MessageSchema})
 @require_superadmind
 def delete_user(request, user_id: int):
     try:

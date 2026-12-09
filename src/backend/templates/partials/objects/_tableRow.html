@@ -37,8 +37,8 @@ Optional draft diff info on the row (pages showing a draft, in a .draft-table):
     {% if row.can_write and not row.is_removed %}
     <td class="actions-column">
         {% if row.edit_url %}
-        <button type="button" class="btn-reset actions-btn" data-selector-url="{{ row.edit_url }}" data-direction="{{ row.direction }}"
-            onclick="event.stopPropagation(); openInterfaceRowFilterEditor(this.dataset.direction, this.dataset.selectorUrl)">
+        <button type="button" class="btn-reset actions-btn" hx-get="{{ row.edit_url }}" hx-target="#modal-container"
+            hx-swap="innerHTML" onclick="event.stopPropagation()">
             <img class="btn-icon actions-icon" src="{% static 'images/edit.svg' %}" alt="" aria-hidden="true">
         </button>
         {% else %}

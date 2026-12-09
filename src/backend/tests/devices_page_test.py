@@ -9,6 +9,7 @@ from django.urls import reverse
 from backend.objects.tenant_objects.device import Device
 from backend.objects.tenant_objects.interface import Interface
 from backend.objects.tenant_objects.tenant import Tenant
+from backend.objects.tenant_objects.tenant_user_member import TenantUserMember
 from backend.services.attribute_objects.create_attribute_objects import create_tag
 from backend.services.tenant_objects.create_tenant_objects import create_device, create_device_group, create_interface
 from backend.views.devices_page import InterfaceFields, parse_interface_fields, sync_device_interfaces
@@ -506,6 +507,7 @@ def test_create_device_with_name_taken_in_same_tenant_is_refused(
 def test_device_name_can_be_reused_in_another_tenant(authenticated_user_and_tenant_id, device_with_interfaces):
     user, _ = authenticated_user_and_tenant_id
     other_tenant = Tenant.objects.create(tenant_name="Other Test Tenant")
+    TenantUserMember.objects.create(user=user, tenant=other_tenant, role=TenantUserMember.TenantRole.ADMIN)
 
     device = create_device(
         actor=user,
@@ -610,9 +612,12 @@ def test_interface_page_renders_shared_draft_buttons(authenticated_client, devic
     assert response.status_code == 200
     assert "draft-save-btn" in content
     assert "toggleDifferences(this)" in content
-    assert "saveInterfaceFilterChanges(this)" in content
-    assert f'data-object-id="{interface.id}"' in content
-    assert f'data-save-url="{reverse("post-interface-view")}"' in content
+    assert "saveDraftChanges(this)" in content
+    assert 'data-draft-table="interfaces-table"' in content
+    assert (
+        f'data-save-url="{reverse("save-interface-filter-draft-view", kwargs={"interface_id": interface.id})}"'
+        in content
+    )
 
 
 # Reads the options of each <select> by id, as {select_id: [option attributes, with the option text as "text"]}.

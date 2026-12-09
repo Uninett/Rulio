@@ -8,6 +8,7 @@ from backend.objects.attributes.tag import Tag
 from backend.objects.filters.filter import Filter
 from backend.objects.filters.rule import Rule
 from backend.objects.tenant_objects.device import Device
+from backend.objects.tenant_objects.filter_interface import FilterInterface
 from backend.objects.tenant_objects.interface import Interface
 from backend.services.delete import (
     delete_address,
@@ -20,6 +21,8 @@ from backend.services.delete import (
     delete_service_group,
     delete_tag_from_tenant,
 )
+from backend.services.filter_objects.create_filter_objects import create_filter
+from backend.services.membership import add_filter_to_interface, remove_filters_from_interface
 
 
 @pytest.mark.django_db
@@ -184,3 +187,53 @@ class TestDelete:
                 tenant_id=request_with_session.tenant_id,
                 tag_id=999999,
             )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("operation", "removed_indices"),
+    [("delete", [1]), ("unlink", [1]), ("unlink", [1, 2]), ("unlink", [0, 1, 2, 3]), ("unlink", [])],
+)
+def test_deleting_a_filter_renumbers_the_interface_links(
+    request_with_session, sample_interfaces, operation, removed_indices
+):
+    user, tenant_id = request_with_session.user, request_with_session.tenant_id
+    interface = sample_interfaces[0]
+    filters = [
+        create_filter(actor=user, tenant_id=tenant_id, name=f"renumber-{index}", description="") for index in range(4)
+    ]
+    for direction in ("in", "out"):
+        for sequence, filter_obj in enumerate(filters, start=1):
+            add_filter_to_interface(
+                actor=user,
+                tenant_id=tenant_id,
+                filter_id=filter_obj.id,
+                interface_id=interface.id,
+                policy_sequence=sequence,
+                enable=True,
+                direction=direction,
+            )
+
+    if operation == "delete":
+        for index in removed_indices:
+            delete_filter(user, tenant_id, filters[index].id)
+    else:
+        remove_filters_from_interface(
+            actor=user,
+            tenant_id=tenant_id,
+            filter_ids=[filters[index].id for index in removed_indices],
+            interface_id=interface.id,
+            direction="in",
+        )
+        assert Filter.objects.filter(id__in=[filter_obj.id for filter_obj in filters]).count() == len(filters)
+
+    for direction in ("in", "out"):
+        links = FilterInterface.objects.filter(interface=interface, direction=direction).order_by("policy_sequence")
+        remaining_filters = [
+            filter_obj
+            for index, filter_obj in enumerate(filters)
+            if index not in removed_indices or (operation == "unlink" and direction == "out")
+        ]
+        assert list(links.values_list("filter_id", "policy_sequence")) == [
+            (filter_obj.id, sequence) for sequence, filter_obj in enumerate(remaining_filters, start=1)
+        ]

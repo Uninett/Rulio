@@ -9,14 +9,12 @@
 
         <div class="membership-list membership-list-available" data-list-type="available">
 
-            {% for item in item_options %}
-            {% if item.selector_id not in selected_object_ids %}
+            {% for item in available_items %}
             <div class="membership-list-item truncate" draggable="true" data-id="{{ item.selector_id }}"
                 data-name="{{ item.name }}" data-description="{{ item.description }}"
                 data-enabled="{{ item.enabled|yesno:'true,false' }}">
                 {{ item.name }}
             </div>
-            {% endif %}
             {% endfor %}
         </div>
     </div>
@@ -24,13 +22,13 @@
     <div class="membership-column">
         <h4>Selected</h4>
 
+        {% comment %}The selected filters come from the user's draft, in its order and with its enabled states.{% endcomment %}
         <div class="membership-list membership-list-selected" data-list-type="selected">
 
-            {% for item in item_options %}
-            {% if item.selector_id in selected_object_ids %}
+            {% for item in selected_items %}
             <div class="membership-list-item truncate" draggable="true" data-id="{{ item.selector_id }}"
                 data-name="{{ item.name }}" data-description="{{ item.description }}"
-                data-enabled="{{ item.enabled|yesno:'true,false' }}">
+                data-enabled="{{ item.enabled|yesno:'true,false' }}"{% if item.moved %} data-moved="true"{% endif %}>
                 {{ item.name }}
 
                 <button type="button" class="btn-reset center-box filter-enabled-toggle" role="switch"
@@ -44,7 +42,6 @@
 
                 <input type="hidden" name="selected_ids" value="{{ item.selector_id }}">
             </div>
-            {% endif %}
             {% endfor %}
         </div>
     </div>

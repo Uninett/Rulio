@@ -1,7 +1,7 @@
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
 from django.db.models import ObjectDoesNotExist
-from django.http import HttpResponse
+from django.http import HttpResponse, HttpResponseForbidden
 from django.shortcuts import render
 from django.urls import reverse
 
@@ -21,6 +21,7 @@ from backend.services.get import (
     get_all_objects_from_rule,
     get_all_tags_from_object,
     get_filter_with_rules_and_tags,
+    get_object_by_type_and_id,
     get_rule_with_tags_from_tenant,
 )
 from backend.services.rule_draft import (
@@ -258,6 +259,10 @@ def build_update_modal_context(request, row_id):
     if not config:
         return HttpResponse("Unsupported object type.", status=400)
 
+    # Users and tenants are edited from the management page, which only superusers may open.
+    if object_type in {"user", "tenant"} and not request.user.is_superuser:
+        return HttpResponseForbidden("Forbidden")
+
     # Prepare placeholders for object data and options context
     object_data = None
     options_context = {}
@@ -318,15 +323,14 @@ def build_update_modal_context(request, row_id):
         if tenant_id is None:
             return HttpResponse("No tenant selected.", status=400)
 
-        device_groups, devices = get_all_device_groups_and_devices_with_tags_from_tenant(
+        device_groups, _devices = get_all_device_groups_and_devices_with_tags_from_tenant(
             actor=request.user,
             tenant_id=tenant_id,
         )
 
         if object_type == "device":
-            device = next(
-                (item for item in devices if item.id == object_id),
-                None,
+            device = get_object_by_type_and_id(
+                actor=request.user, tenant_id=tenant_id, object_type="device", object_id=object_id
             )
 
             if device:

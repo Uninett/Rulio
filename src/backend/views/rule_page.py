@@ -1,7 +1,7 @@
 from django.contrib.auth.decorators import login_required
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
 from django.db import IntegrityError
-from django.http import HttpResponse, HttpResponseBadRequest
+from django.http import Http404, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import render
 from django.urls import reverse
 
@@ -292,9 +292,8 @@ def get_rules_view(request, filter_id):
 
     try:
         baseline = load_baseline_rules(request.user, tenant_id, int(filter_id))
-    except Exception as exc:
-        print(f"Error fetching rules with objects for filter {filter_id}: {exc}")
-        return {"headers": headers, "rows": [], "has_changes": False}
+    except ObjectDoesNotExist as exc:
+        raise Http404(str(exc)) from exc
 
     # The rows show the saved rules with this user's unsaved changes applied.
     changes = get_rule_changes(request.user, tenant_id, int(filter_id))

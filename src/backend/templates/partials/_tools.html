@@ -22,13 +22,6 @@
         {{ add_button_label }}
         <img class="btn-icon" src="{% static 'images/plus.svg' %}" alt="" aria-hidden="true">
     </button>
-    {% elif object_type == "interfaces" %}
-    <button class="btn-add" type="button"
-        hx-get="{% url 'modal-add' object_type %}?interface_id={{ current_interface_id }}&device_id={{ current_device_id }}"
-        hx-target="#modal-container" hx-swap="innerHTML">
-        {{ add_button_label }}
-        <img class="btn-icon" src="{% static 'images/plus.svg' %}" alt="" aria-hidden="true">
-    </button>
     {% else %}
     <button class="btn-add" type="button" hx-get="{% url 'modal-add' object_type %}" hx-target="#modal-container"
         hx-swap="innerHTML">

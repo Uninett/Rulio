@@ -1,5 +1,4 @@
 import pytest
-from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
 
 from backend.objects.draft import Draft
@@ -28,8 +27,8 @@ FIELD_NAMES = ("name", "description", "enable")
 
 
 @pytest.fixture
-def draft_owner(superuser, create_testing_tenant):
-    return {"actor": superuser, "tenant_id": create_testing_tenant.id}
+def draft_owner(test_tenant_admin, create_testing_tenant):
+    return {"actor": test_tenant_admin, "tenant_id": create_testing_tenant.id}
 
 
 @pytest.fixture
@@ -47,8 +46,8 @@ def baseline_by_key(baseline):
 
 # A user without write access to the test tenant.
 @pytest.fixture
-def reader(db):
-    return get_user_model().objects.create_user(username="draft-reader", password="x")
+def reader(test_tenant_member):
+    return test_tenant_member
 
 
 def changes_with_created(name, object_type="filter"):
@@ -123,8 +122,8 @@ def test_drafts_are_kept_apart_by_tenant_scope_and_scope_id(draft_owner):
     assert get_changes(**draft_owner, scope="filter_rules", scope_id=2) == empty_changes()
 
 
-def test_another_users_draft_is_not_visible(draft_owner):
-    other_user = get_user_model().objects.create_user(username="second-draft-user", password="x")
+def test_another_users_draft_is_not_visible(draft_owner, test_secondary_user):
+    other_user = test_secondary_user
     store_changes(**draft_owner, scope="filters", scope_id=0, changes=changes_with_created("new filter"))
 
     assert get_changes(other_user, draft_owner["tenant_id"], "filters", 0) == empty_changes()
@@ -251,24 +250,24 @@ def test_stage_delete_works_without_order_or_moved():
     assert changes == {**empty_changes(), "deleted": ["filter-1"]}
 
 
-def test_require_editable_row_allows_created_and_saved_rows(superuser, baseline_by_key):
+def test_require_editable_row_allows_created_and_saved_rows(test_tenant_admin, baseline_by_key):
     changes = empty_changes()
     key = stage_create(changes, "filter", filter_fields("x"))
 
-    require_editable_row(superuser, key, baseline_by_key, changes, "filter")
-    require_editable_row(superuser, "filter-1", baseline_by_key, changes, "filter")
+    require_editable_row(test_tenant_admin, key, baseline_by_key, changes, "filter")
+    require_editable_row(test_tenant_admin, "filter-1", baseline_by_key, changes, "filter")
 
 
-def test_require_editable_row_rejects_a_missing_row(superuser, baseline_by_key):
+def test_require_editable_row_rejects_a_missing_row(test_tenant_admin, baseline_by_key):
     with pytest.raises(DraftError, match=r"^Filter not found\. Refresh the page and try again\.$"):
-        require_editable_row(superuser, "filter-99", baseline_by_key, empty_changes(), "filter")
+        require_editable_row(test_tenant_admin, "filter-99", baseline_by_key, empty_changes(), "filter")
 
 
-def test_require_editable_row_rejects_a_deleted_row(superuser, baseline_by_key):
+def test_require_editable_row_rejects_a_deleted_row(test_tenant_admin, baseline_by_key):
     changes = {**empty_changes(), "deleted": ["filter-1"]}
 
     with pytest.raises(DraftError, match=r"^Filter not found\."):
-        require_editable_row(superuser, "filter-1", baseline_by_key, changes, "filter")
+        require_editable_row(test_tenant_admin, "filter-1", baseline_by_key, changes, "filter")
 
 
 def test_require_editable_row_needs_write_access(reader, baseline_by_key):
@@ -276,24 +275,24 @@ def test_require_editable_row_needs_write_access(reader, baseline_by_key):
         require_editable_row(reader, "filter-1", baseline_by_key, empty_changes(), "filter")
 
 
-def test_require_rows_still_exist_passes_for_saved_rows(superuser, baseline_by_key):
+def test_require_rows_still_exist_passes_for_saved_rows(test_tenant_admin, baseline_by_key):
     changes = {**empty_changes(), "updated": {"filter-1": filter_fields("edited")}, "deleted": ["filter-2"]}
 
-    require_rows_still_exist(superuser, changes, baseline_by_key, "filter")
+    require_rows_still_exist(test_tenant_admin, changes, baseline_by_key, "filter")
 
 
-def test_require_rows_still_exist_names_an_updated_row_deleted_by_someone_else(superuser, baseline_by_key):
+def test_require_rows_still_exist_names_an_updated_row_deleted_by_someone_else(test_tenant_admin, baseline_by_key):
     changes = {**empty_changes(), "updated": {"filter-99": filter_fields("gone")}}
 
     with pytest.raises(DraftError, match=r"^Filter 'gone' was deleted by someone else\. Discard your changes"):
-        require_rows_still_exist(superuser, changes, baseline_by_key, "filter")
+        require_rows_still_exist(test_tenant_admin, changes, baseline_by_key, "filter")
 
 
-def test_require_rows_still_exist_uses_the_key_for_a_deleted_row(superuser, baseline_by_key):
+def test_require_rows_still_exist_uses_the_key_for_a_deleted_row(test_tenant_admin, baseline_by_key):
     changes = {**empty_changes(), "deleted": ["filter-99"]}
 
     with pytest.raises(DraftError, match=r"^Filter 'filter-99' was deleted by someone else\."):
-        require_rows_still_exist(superuser, changes, baseline_by_key, "filter")
+        require_rows_still_exist(test_tenant_admin, changes, baseline_by_key, "filter")
 
 
 def test_require_rows_still_exist_needs_write_access(reader, baseline_by_key):

@@ -40,16 +40,16 @@ def rule_fields(name, **overrides):
 
 
 @pytest.fixture
-def rules_filter(superuser, create_testing_tenant):
+def rules_filter(test_tenant_admin, create_testing_tenant):
     filter_obj = create_filter(
-        actor=superuser,
+        actor=test_tenant_admin,
         tenant_id=create_testing_tenant.id,
         name="Draft test filter",
         description="",
     )
     rules = [
         create_rule(
-            actor=superuser,
+            actor=test_tenant_admin,
             filter=filter_obj,
             tenant_id=create_testing_tenant.id,
             name=name,
@@ -65,9 +65,9 @@ def rules_filter(superuser, create_testing_tenant):
 
 
 @pytest.fixture
-def draft_args(superuser, create_testing_tenant, rules_filter):
+def draft_args(test_tenant_admin, create_testing_tenant, rules_filter):
     filter_obj, _rules = rules_filter
-    return {"actor": superuser, "tenant_id": create_testing_tenant.id, "filter_id": filter_obj.id}
+    return {"actor": test_tenant_admin, "tenant_id": create_testing_tenant.id, "filter_id": filter_obj.id}
 
 
 def changeset_for(draft_args):
@@ -159,16 +159,16 @@ def test_duplicate_rule_names_in_the_same_filter_are_rejected(draft_args):
         stage_rule_create(**draft_args, fields=rule_fields("draft-rule-a"))
 
 
-def test_the_same_rule_name_is_allowed_in_another_filter(superuser, create_testing_tenant, rules_filter):
+def test_the_same_rule_name_is_allowed_in_another_filter(test_tenant_admin, create_testing_tenant, rules_filter):
     other_filter = create_filter(
-        actor=superuser,
+        actor=test_tenant_admin,
         tenant_id=create_testing_tenant.id,
         name="Other draft test filter",
         description="",
     )
 
     create_rule(
-        actor=superuser,
+        actor=test_tenant_admin,
         filter=other_filter,
         tenant_id=create_testing_tenant.id,
         name="draft-rule-a",
@@ -179,7 +179,7 @@ def test_the_same_rule_name_is_allowed_in_another_filter(superuser, create_testi
         hit_count=0,
     )
     stage_rule_create(
-        actor=superuser,
+        actor=test_tenant_admin,
         tenant_id=create_testing_tenant.id,
         filter_id=other_filter.id,
         fields=rule_fields("draft-rule-b"),
@@ -236,26 +236,19 @@ def test_deleting_a_dragged_draft_rule_leaves_no_pending_order(draft_args, rules
     assert not Draft.objects.filter(user=draft_args["actor"]).exists()
 
 
-def test_saving_keeps_other_tenants_rules_in_place(superuser, draft_args, rules_filter):
-    filter_obj, (rule_a, rule_b, rule_c) = rules_filter
+def test_creating_a_rule_in_another_tenants_filter_is_rejected(superuser, rules_filter):
+    _filter_obj, _rules = rules_filter
     other_tenant = Tenant.objects.create(tenant_name="Other draft tenant")
-    hidden_rule = create_rule(
-        actor=superuser,
-        filter=filter_obj,
-        tenant_id=other_tenant.id,
-        name="hidden-rule",
-        description="",
-        action="accept",
-        enable=True,
-        log_type="None",
-        hit_count=0,
-    )
-    # create_rule numbers rules per tenant, so the saved order a, hidden, b, c is set directly.
-    for sequence, rule in enumerate((rule_a, hidden_rule, rule_b, rule_c), start=1):
-        Rule.objects.filter(id=rule.id).update(rule_sequence=sequence)
 
-    stage_rule_create(**draft_args, fields=rule_fields("draft-rule-new"))
-    apply_rule_draft(**draft_args)
-
-    names = list(Rule.objects.filter(filter=filter_obj).order_by("rule_sequence").values_list("name", flat=True))
-    assert names == ["draft-rule-a", "hidden-rule", "draft-rule-b", "draft-rule-c", "draft-rule-new"]
+    with pytest.raises(ValueError, match="same tenant as its filter"):
+        create_rule(
+            actor=superuser,
+            filter=_filter_obj,
+            tenant_id=other_tenant.id,
+            name="cross-tenant-rule",
+            description="",
+            action="accept",
+            enable=True,
+            log_type="None",
+            hit_count=0,
+        )

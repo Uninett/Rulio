@@ -2,332 +2,40 @@
 ====================================================================
 Interface Filter Draft (Ingoing/Outgoing)
 ====================================================================
+The unsaved changes are kept on the server, like on the rules page. The filter rows and the editor's selected
+list are rendered from the draft, so the page only posts the user's actions.
 */
 
-const interfaceFilterDraft = { in: null, out: null };
-const interfaceFilterBaseline = { in: null, out: null };
-let interfaceFiltersDirty = false;
+function toggleInterfaceFilterEnabled(button) {
+    if (!button.dataset.toggleUrl) return;
 
-
-function markInterfaceFiltersDirty() {
-    // Marks the interface filters as dirty, indicating unsaved changes.
-    interfaceFiltersDirty = true;
-    updateInterfaceActionButtonsState();
+    // Disabled until the table is refreshed, so a double-click can't send two toggles that overwrite each other.
+    button.disabled = true;
+    postDraftAction(button.dataset.toggleUrl, document.getElementById("interfaces-table"));
 }
 
-function updateInterfaceActionButtonsState() {
-    // Updates the state of interface action buttons based on whether there are unsaved changes.
-    updateDraftActionButtons(interfaceFiltersDirty);
-}
-
-function readInterfaceFilterListFromDom(direction) {
-    // Reads the list of interface filters from the DOM for the given direction (in/out).
-    const container = document.querySelector(
-        `.objects-interface-table[data-interface-filter-list="${direction}"]`
-    );
-    if (!container) return [];
-
-    return Array.from(
-        container.querySelectorAll(".objects-interface-table-row[data-filter-id]")
-    ).map((rowEl) => ({
-        id: rowEl.dataset.filterId,
-        name: rowEl.dataset.filterName || "",
-        description: rowEl.dataset.filterDescription || "",
-        enabled: rowEl.dataset.filterEnabled === "true",
-    }));
-}
-
-function ensureInterfaceFilterDraft(direction) {
-    // Ensures that the interface filter draft for the given direction exists, initializing it from the DOM if necessary.
-    if (!interfaceFilterDraft[direction]) {
-        const initial = readInterfaceFilterListFromDom(direction);
-        interfaceFilterDraft[direction] = initial;
-        interfaceFilterBaseline[direction] = initial.map((item) => ({ ...item }));
-    }
-    return interfaceFilterDraft[direction];
-}
-
-function computeInterfaceFilterDiff(direction) {
-    // Computes the differences between the current interface filter draft and the baseline for the given direction (in/out).
-    const baseline = interfaceFilterBaseline[direction] || [];
-    const current = interfaceFilterDraft[direction] || [];
-    const currentIds = new Set(current.map((item) => item.id));
-    const baselineIndexById = new Map(baseline.map((item, index) => [item.id, index]));
-
-
-    const removedBeforeId = new Map();
-    let pendingRemoved = [];
-    baseline.forEach((item, baselineIndex) => {
-        if (currentIds.has(item.id)) {
-            if (pendingRemoved.length) {
-                removedBeforeId.set(item.id, pendingRemoved);
-                pendingRemoved = [];
-            }
-        } else {
-            pendingRemoved.push({ ...item, diffStatus: "removed", previousSequence: baselineIndex + 1 });
-        }
-    });
-    const trailingRemoved = pendingRemoved;
-
-    const combined = [];
-    current.forEach((item, index) => {
-        const anchoredRemovals = removedBeforeId.get(item.id);
-        if (anchoredRemovals) combined.push(...anchoredRemovals);
-
-        const baselineIndex = baselineIndexById.get(item.id);
-        if (baselineIndex === undefined) {
-            combined.push({ ...item, diffStatus: "added", displaySequence: index + 1 });
-        } else {
-            combined.push({
-                ...item,
-                diffStatus: "unchanged",
-                enabledChanged: item.enabled !== baseline[baselineIndex].enabled,
-                previousEnabled: baseline[baselineIndex].enabled,
-                sequenceChanged: Boolean(item.moved) && index !== baselineIndex,
-                previousSequence: baselineIndex + 1,
-                displaySequence: index + 1,
-            });
-        }
-    });
-    combined.push(...trailingRemoved);
-
-    return combined;
-}
-
-function discardInterfaceFilterChanges(button) {
-    if (!interfaceFiltersDirty) return;
-
-    const shouldDiscard = confirm("Discard all unsaved filter changes?");
-    if (!shouldDiscard) return;
-
-    ["in", "out"].forEach((direction) => {
-        ensureInterfaceFilterDraft(direction);
-        interfaceFilterDraft[direction] = (interfaceFilterBaseline[direction] || []).map((item) => ({ ...item }));
-    });
-
-    interfaceFiltersDirty = false;
-
-    renderInterfaceFilterRow("in");
-    renderInterfaceFilterRow("out");
-    updateInterfaceActionButtonsState();
-}
-
-function toggleInterfaceFilterEnabled(direction, filterId, button) {
-    const draft = ensureInterfaceFilterDraft(direction);
-    const entry = draft.find((item) => item.id === filterId);
-    if (!entry) return;
-
-    entry.enabled = !entry.enabled;
-    markInterfaceFiltersDirty();
-
-    if (showingDifferences) {
-        renderInterfaceFilterRow(direction);
-        return;
-    }
-
-    button.dataset.enabled = entry.enabled ? "true" : "false";
-    button.setAttribute("aria-checked", entry.enabled ? "true" : "false");
-    button.setAttribute("aria-label", entry.enabled ? "Enabled" : "Disabled");
-    button.title = entry.enabled ? "Enabled" : "Disabled";
-
-    const rowEl = button.closest(".objects-interface-table-row");
-    if (rowEl) rowEl.dataset.filterEnabled = entry.enabled ? "true" : "false";
-}
-
-function openInterfaceRowFilterEditor(direction, baseUrl) {
-    const draft = ensureInterfaceFilterDraft(direction);
-    const selectedIds = draft.map((item) => item.id).join(",");
-
-    const separator = baseUrl.includes("?") ? "&" : "?";
-    const fullUrl = `${baseUrl}${separator}selected_ids=${encodeURIComponent(selectedIds)}`;
-
-    htmx.ajax("GET", fullUrl, {
-        target: "#modal-container",
-        swap: "innerHTML",
-    }).then(() => reconcileInterfaceSelectorWithDraft(direction));
-}
-
-function reconcileInterfaceSelectorWithDraft(direction) {
-    const draft = ensureInterfaceFilterDraft(direction);
-    const selectedList = document.querySelector("#modal-container .membership-list-selected");
-    const availableList = document.querySelector("#modal-container .membership-list-available");
-    if (!selectedList || !availableList) return;
-
-    const itemsById = new Map();
-    [...selectedList.children, ...availableList.children].forEach((item) => {
-        itemsById.set(item.dataset.id, item);
-    });
-
-    draft.forEach((entry) => {
-        const item = itemsById.get(String(entry.id));
-        if (!item) return;
-
-        item.dataset.enabled = entry.enabled ? "true" : "false";
-        if (entry.moved) item.dataset.moved = "true";
-
-        const toggle = item.querySelector(".filter-enabled-toggle");
-        if (toggle) {
-            toggle.dataset.enabled = item.dataset.enabled;
-            toggle.setAttribute("aria-checked", item.dataset.enabled);
-            toggle.setAttribute("aria-label", entry.enabled ? "Enabled" : "Disabled");
-            toggle.title = entry.enabled ? "Enabled" : "Disabled";
-        }
-
-        selectedList.appendChild(item);
-    });
-}
-
-function applyInterfaceRowFilterSelection(selectorType, direction, button) {
-    const modal = button.closest(".draggable-modal");
-    if (!modal) return;
-
-    const selectedList = modal.querySelector(".membership-list-selected");
-    if (!selectedList) return;
+// Stages the editor's selected filters: their ids in order with enabled ("3:true,7:false"),
+// and the ones the user dragged, whose sequence change is shown. The editor stays open if staging fails.
+async function applyInterfaceRowFilterSelection(button) {
+    const selectedList = button.closest(".draggable-modal")?.querySelector(".membership-list-selected");
+    if (!selectedList || !button.dataset.stageUrl) return;
 
     const items = Array.from(selectedList.querySelectorAll(".membership-list-item"));
-
-    interfaceFilterDraft[direction] = items.map((item) => ({
-        id: item.dataset.id,
-        name: item.dataset.name || "",
-        description: item.dataset.description || "",
-        enabled: item.dataset.enabled !== "false",
-        moved: item.dataset.moved === "true",
-    }));
-
-    renderInterfaceFilterRow(direction);
-    markInterfaceFiltersDirty();
-
-    const modalContainer = document.getElementById("modal-container");
-    if (modalContainer) modalContainer.innerHTML = "";
-}
-
-function renderInterfaceFilterRow(direction) {
-    ensureInterfaceFilterDraft(direction);
-    const currentEntries = interfaceFilterDraft[direction] || [];
-    const entries = showingDifferences
-        ? computeInterfaceFilterDiff(direction)
-        : currentEntries;
-
-    const countCell = document.querySelector(`[data-interface-filter-count="${direction}"]`);
-    if (countCell) {
-        const textEl = countCell.querySelector(".cell-text") || countCell;
-        textEl.textContent = currentEntries.length;
-    }
-
-    const listContainer = document.querySelector(
-        `.objects-interface-table[data-interface-filter-list="${direction}"]`
-    );
-    if (!listContainer) return;
-
-    listContainer.querySelectorAll(".objects-interface-table-row").forEach((rowEl) => rowEl.remove());
-    const emptyEl = listContainer.querySelector(".objects-interface-empty");
-
-    if (entries.length === 0) {
-        if (emptyEl) emptyEl.style.display = "";
-        return;
-    }
-    if (emptyEl) emptyEl.style.display = "none";
-
-    entries.forEach((entry, index) => {
-        const rowEl = document.createElement("div");
-        rowEl.className = "objects-interface-table-row";
-        if (entry.diffStatus === "added") rowEl.classList.add("row-diff-added");
-        if (entry.diffStatus === "removed") rowEl.classList.add("row-diff-removed");
-        rowEl.dataset.filterId = entry.id;
-        rowEl.dataset.filterName = entry.name;
-        rowEl.dataset.filterDescription = entry.description;
-        rowEl.dataset.filterEnabled = entry.enabled ? "true" : "false";
-
-        rowEl.innerHTML = `
-            <div class="objects-interface-table-cell truncate"></div>
-            <div class="objects-interface-table-cell truncate"></div>
-            <div class="objects-interface-table-cell truncate"></div>
-            <div class="objects-interface-table-cell truncate">
-                <button type="button" class="btn-reset center-box filter-enabled-toggle" role="switch"
-                    aria-checked="${entry.enabled ? "true" : "false"}" data-enabled="${entry.enabled ? "true" : "false"}"
-                    aria-label="${entry.enabled ? "Enabled" : "Disabled"}" title="${entry.enabled ? "Enabled" : "Disabled"}">
-                    <span class="filter-enabled-toggle-check"></span>
-                </button>
-            </div>
-        `;
-
-        rowEl.children[0].textContent = entry.diffStatus === "removed" ? entry.previousSequence : (entry.displaySequence ?? index + 1);
-        rowEl.children[1].textContent = entry.name;
-        rowEl.children[2].textContent = entry.description;
-
-        if (entry.sequenceChanged && entry.previousSequence !== entry.displaySequence) {
-            rowEl.children[0].textContent = `${entry.previousSequence} → ${entry.displaySequence}`;
-            rowEl.children[0].title = `Moved from position ${entry.previousSequence} to ${entry.displaySequence}`;
-            // Enable/disable counts as addition/deletion, so its colour takes precedence over the yellow.
-            if (!entry.enabledChanged) rowEl.classList.add("row-diff-changed");
-        }
-
-        if (entry.enabledChanged) {
-            rowEl.classList.add(entry.enabled ? "row-diff-enabled-on" : "row-diff-enabled-off");
-            rowEl.children[3].title = `Changed from ${entry.previousEnabled ? "Enabled" : "Disabled"} to ${entry.enabled ? "Enabled" : "Disabled"}`;
-        }
-
-        const toggleButton = rowEl.querySelector(".filter-enabled-toggle");
-        if (entry.diffStatus === "removed") {
-            toggleButton.disabled = true;
-        } else {
-            toggleButton.addEventListener("click", (event) => {
-                event.stopPropagation();
-                toggleInterfaceFilterEnabled(direction, entry.id, toggleButton);
-            });
-        }
-
-        listContainer.appendChild(rowEl);
+    const body = new URLSearchParams({
+        filters: items.map((item) => `${item.dataset.id}:${item.dataset.enabled !== "false"}`).join(","),
+        moved: items.filter((item) => item.dataset.moved === "true").map((item) => item.dataset.id).join(","),
     });
-}
-
-function encodeInterfaceFilterSelection(direction) {
-    const draft = ensureInterfaceFilterDraft(direction);
-    return draft.map((item) => `${item.id}:${item.enabled ? "true" : "false"}`).join(",");
-}
-
-async function saveInterfaceFilterChanges(button) {
-    const interfaceId = button.dataset.objectId;
-    const saveUrl = button.dataset.saveUrl;
-    if (!interfaceId || !saveUrl) return;
 
     button.disabled = true;
+    const succeeded = await postDraftAction(
+        button.dataset.stageUrl, document.getElementById("interfaces-table"), body
+    );
 
-    try {
-        const response = await fetch(saveUrl, {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-                "X-CSRFToken": getCsrfToken(),
-            },
-            body: new URLSearchParams({
-                interface_id: interfaceId,
-                ingoing_filter_ids: encodeInterfaceFilterSelection("in"),
-                outgoing_filter_ids: encodeInterfaceFilterSelection("out"),
-            }),
-        });
-
-        if (!response.ok) {
-            console.error("Failed to save interface filters.", await response.text());
-            alert("Unable to save filter changes. Please try again.");
-            return;
-        }
-
-        interfaceFiltersDirty = false;
-        ["in", "out"].forEach((direction) => {
-            (interfaceFilterDraft[direction] || []).forEach((item) => { item.moved = false; });
-            interfaceFilterBaseline[direction] = (interfaceFilterDraft[direction] || []).map((item) => ({ ...item }));
-        });
-        updateInterfaceActionButtonsState();
-        if (showingDifferences) {
-            renderInterfaceFilterRow("in");
-            renderInterfaceFilterRow("out");
-        }
-    } catch (error) {
-        console.error("Error while saving interface filters.", error);
-        alert("Unable to save filter changes. Please try again.");
-    } finally {
-        updateInterfaceActionButtonsState();
+    if (succeeded) {
+        const modalContainer = document.getElementById("modal-container");
+        if (modalContainer) modalContainer.innerHTML = "";
+    } else {
+        button.disabled = false;
     }
 }
 
@@ -453,7 +161,8 @@ function handleGenerateConfigButtonClick(event) {
     const button = event.target.closest(".generate-config-btn");
     if (!button) return;
 
-    if (interfaceFiltersDirty) {
+    // Set by the server from the user's interface filter draft, and rendered again with each table refresh.
+    if (button.dataset.hasUnsavedChanges === "true") {
         const proceed = confirm(
             "You have unsaved filter changes. Generate ACL anyway without saving?"
         );
@@ -482,27 +191,3 @@ Event Listeners
 */
 
 document.addEventListener("click", handleGenerateConfigButtonClick);
-
-document.addEventListener("click", function (event) {
-    if (!interfaceFiltersDirty) return;
-
-    const link = event.target.closest("a[href]");
-    if (!link || link.target === "_blank") return;
-    if (event.defaultPrevented || event.button !== 0) return;
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-
-    const proceed = confirm("You have unsaved filter changes that haven't been saved. Leave this page anyway?");
-    if (!proceed) {
-        event.preventDefault();
-        return;
-    }
-
-    // Confirmed via the custom dialog above; suppress the native beforeunload prompt for this navigation.
-    interfaceFiltersDirty = false;
-});
-
-window.addEventListener("beforeunload", function (event) {
-    if (!interfaceFiltersDirty) return;
-
-    event.preventDefault();
-});

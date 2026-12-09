@@ -19,10 +19,15 @@ from django.contrib import admin
 from django.http import HttpResponse
 from django.urls import path
 
-from backend.views.tools_page import get_tools_page, get_unused_objects_page
-
 from backend.views.generate_config import check_interface_config_generation, download_interface_configs
-from backend.views.interfaces_page import get_interface_filter_selector_modal, interface_view, post_interface_view
+from backend.views.interfaces_page import (
+    discard_interface_filter_draft_view,
+    get_interface_filter_selector_modal,
+    interface_view,
+    save_interface_filter_draft_view,
+    stage_interface_filters_view,
+    toggle_interface_filter_enable_view,
+)
 from backend.views.rule_page import (
     delete_rule_view,
     discard_rule_draft_view,
@@ -35,6 +40,7 @@ from backend.views.rule_page import (
     toggle_rule_enable_view,
     update_rule_view,
 )
+from backend.views.tools_page import get_tools_page, get_unused_objects_page
 
 from .api import (
     api,
@@ -136,7 +142,6 @@ urlpatterns = [
     # Device Page
     path("devices/", get_devices_page, name="devices"),
     path("devices/add/", post_device_view, name="post-device-view"),
-    path("interfaces/update/", post_interface_view, name="post-interface-view"),
     path("devices/<int:object_id>/update/", update_device_view, name="update-device-view"),
     path("devices/<int:object_id>/delete/", delete_device_view, name="delete-device-view"),
     path("device-groups/add/", post_device_group_view, name="post-device-group-view"),
@@ -150,6 +155,26 @@ urlpatterns = [
         "devices/interfaces/<int:interface_id>/",
         interface_view,
         name="interface-view",
+    ),
+    path(
+        "devices/interfaces/<int:interface_id>/filters/<str:direction>/stage/",
+        stage_interface_filters_view,
+        name="stage-interface-filters-view",
+    ),
+    path(
+        "devices/interfaces/<int:interface_id>/filters/<str:direction>/<str:row_key>/toggle-enable/",
+        toggle_interface_filter_enable_view,
+        name="toggle-interface-filter-enable-view",
+    ),
+    path(
+        "devices/interfaces/<int:interface_id>/save/",
+        save_interface_filter_draft_view,
+        name="save-interface-filter-draft-view",
+    ),
+    path(
+        "devices/interfaces/<int:interface_id>/discard/",
+        discard_interface_filter_draft_view,
+        name="discard-interface-filter-draft-view",
     ),
     path(
         "devices/interfaces/<int:interface_id>/check-config/",

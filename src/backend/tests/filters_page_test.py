@@ -1,5 +1,4 @@
 import pytest
-from django.contrib.auth import get_user_model
 from django.test import Client
 from django.urls import reverse
 
@@ -42,14 +41,23 @@ def filter_fields(name, **overrides):
     return {"name": name, "description": "", "tag_ids": [], **overrides}
 
 
-@pytest.fixture
-def filters_page(authenticated_user_and_tenant_id):
-    user, tenant_id = authenticated_user_and_tenant_id
+def make_filters_page(user, tenant_id):
     filters = [
         create_filter(actor=user, tenant_id=tenant_id, name=name, description="")
         for name in ("Page filter B", "page filter D")
     ]
     return user, tenant_id, filters
+
+
+@pytest.fixture
+def filters_page(authenticated_user_and_tenant_id):
+    return make_filters_page(*authenticated_user_and_tenant_id)
+
+
+# The same filters, but made by test_superuser in the global tenant.
+@pytest.fixture
+def global_filters_page(global_authenticated_user_and_tenant_id):
+    return make_filters_page(*global_authenticated_user_and_tenant_id)
 
 
 def filters_html(client):
@@ -97,7 +105,7 @@ def test_editing_a_filter_stages_the_change(authenticated_client, filters_page):
 
 
 @pytest.mark.parametrize("draft_kind", ["updated", "order", "empty", "other_tenant", "other_user", "removed"])
-def test_filters_highlight_pending_rule_changes(authenticated_client, filters_page, draft_kind):
+def test_filters_highlight_pending_rule_changes(authenticated_client, filters_page, test_secondary_user, draft_kind):
     user, tenant_id, (filter_b, filter_d) = filters_page
     changes = empty_rule_changes()
     if draft_kind == "order":
@@ -110,7 +118,7 @@ def test_filters_highlight_pending_rule_changes(authenticated_client, filters_pa
     if draft_kind == "other_tenant":
         draft_tenant_id = Tenant.objects.create(tenant_name="Other rule draft tenant").id
     if draft_kind == "other_user":
-        draft_user = type(user).objects.create_user(username="other-rule-draft-user")
+        draft_user = test_secondary_user
     store_changes(draft_user, draft_tenant_id, RULE_DRAFT_SCOPE, filter_b.id, changes)
     if draft_kind == "removed":
         stage_filter_delete(actor=user, tenant_id=tenant_id, key=saved_filter_key(filter_b.id))
@@ -295,17 +303,17 @@ def test_saving_reports_a_filter_deleted_by_someone_else(authenticated_client, f
     assert b"was deleted by someone else" in response.content
 
 
-def test_saving_reports_a_tenant_tag_on_a_global_filter(authenticated_client, filters_page):
-    user, global_tenant_id, (filter_b, _filter_d) = filters_page
+def test_saving_reports_a_tenant_tag_on_a_global_filter(global_authenticated_client, global_filters_page):
+    user, global_tenant_id, (filter_b, _filter_d) = global_filters_page
     other_tenant = Tenant.objects.create(tenant_name="Filters page tag tenant")
-    assert authenticated_client.get(f"/api/set_tenant?tenant_id={other_tenant.id}").status_code == 200
+    assert global_authenticated_client.get(f"/api/set_tenant?tenant_id={other_tenant.id}").status_code == 200
     tag = create_tag(actor=user, tenant_id=other_tenant.id, name="page-tenant-tag", description="")
     # Written directly, as staging refuses it. filter_b belongs to the global tenant.
     changes = get_filter_changes(user, other_tenant.id)
     changes["updated"][saved_filter_key(filter_b.id)] = filter_fields("Page filter B", tag_ids=[tag.id])
     store_changes(user, other_tenant.id, FILTER_DRAFT_SCOPE, FILTER_DRAFT_SCOPE_ID, changes)
 
-    response = authenticated_client.post(reverse("save-filter-draft-view"))
+    response = global_authenticated_client.post(reverse("save-filter-draft-view"))
 
     assert global_tenant_id == GLOBAL_TENANT_ID
     assert response.status_code == 400
@@ -482,9 +490,9 @@ def test_save_all_and_discard_all_only_accept_post(authenticated_client, filters
     assert filter_changes_pending(get_filter_changes(user, tenant_id))
 
 
-def test_save_all_refuses_a_user_without_write_access(filters_page):
+def test_save_all_refuses_a_user_without_write_access(filters_page, test_tenant_member):
     _user, tenant_id, (filter_b, filter_d) = filters_page
-    reader = get_user_model().objects.create_user(username="filters-page-reader", password="x")
+    reader = test_tenant_member
     client = Client()
     client.force_login(reader)
     assert client.get(f"/api/set_tenant?tenant_id={tenant_id}").status_code == 200

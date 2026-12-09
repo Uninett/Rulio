@@ -1,4 +1,5 @@
 from django.contrib.auth.models import User
+from django.core.exceptions import PermissionDenied
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 
@@ -7,7 +8,7 @@ from backend.objects.tenant_objects.device_group import DeviceGroup
 from backend.objects.tenant_objects.interface import Interface
 from backend.objects.tenant_objects.interface_direction import InterfaceDirection
 from backend.objects.tenant_objects.tenant import Tenant
-from backend.services.helper_user_tenant import require_superadmin, require_write_tenant
+from backend.services.helper_user_tenant import can_access_device, require_superadmin, require_write_tenant
 from backend.services.validation import validation_error_message
 from backend.utils.logger import set_up_logger
 
@@ -26,6 +27,8 @@ def create_tenant(actor: User, name: str):
 def create_device(*, actor: User, tenant_id: int, name: str, platform: str, description: str) -> Device:
 
     require_write_tenant(actor, tenant_id)
+    if not can_access_device(actor, tenant_id, tenant_id):
+        raise PermissionDenied("You do not have permission to create devices in this tenant.")
 
     device = Device(
         name=name,
@@ -48,6 +51,8 @@ def create_device(*, actor: User, tenant_id: int, name: str, platform: str, desc
 @transaction.atomic
 def get_or_create_device(*, actor: User, tenant_id: int, name: str, platform: str, description: str) -> Device:
     require_write_tenant(actor, tenant_id)
+    if not can_access_device(actor, tenant_id, tenant_id):
+        raise PermissionDenied("You do not have permission to access devices in this tenant.")
 
     # Device names are unique per tenant, so an existing device is looked up by name only
     device = Device.objects.filter(name=name, tenant_id=tenant_id).first()
@@ -100,10 +105,8 @@ def create_interface(
     *, actor: User, tenant_id: int, name: str, description: str, device_id: int, type: str, VRF: str | None = None
 ) -> Interface:
     require_write_tenant(actor, tenant_id)
-    # Check if the device exists and belongs to the tenant
-    try:
-        Device.objects.get(id=device_id, tenant_id=tenant_id)
-    except Device.DoesNotExist:
+    device = Device.objects.filter(id=device_id).first()
+    if device is None or not can_access_device(actor, tenant_id, device.tenant_id):
         raise ValueError(f"Device with id={device_id} does not exist in tenant={tenant_id}.")
 
     interface = Interface(
@@ -140,10 +143,8 @@ def get_or_create_interface(
     *, actor: User, tenant_id: int, name: str, description: str, device_id: int, type: str, VRF: str | None = None
 ) -> tuple[Interface, bool, InterfaceDirection, bool, InterfaceDirection, bool]:
     require_write_tenant(actor, tenant_id)
-    # Check if the device exists and belongs to the tenant
-    try:
-        Device.objects.get(id=device_id, tenant_id=tenant_id)
-    except Device.DoesNotExist:
+    device = Device.objects.filter(id=device_id).first()
+    if device is None or not can_access_device(actor, tenant_id, device.tenant_id):
         raise ValueError(f"Device with id={device_id} does not exist in tenant={tenant_id}.")
 
     # Interface names are unique per device, so an existing interface is looked up by name only

@@ -1,10 +1,11 @@
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import render
 from django.urls import reverse
+
+from backend.services.get_unused_objects import get_unused_objects
 from backend.services.helper_user_tenant import can_write_tenant
 from backend.views.session import get_tenant_context
 from constants import GLOBAL_TENANT_ID
-from backend.services.get_unused_objects import get_unused_objects
 
 
 @login_required(login_url="/login/")

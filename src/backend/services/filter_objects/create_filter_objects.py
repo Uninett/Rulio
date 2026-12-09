@@ -6,7 +6,7 @@ from django.db import IntegrityError, transaction
 
 from backend.objects.filters.filter import Filter
 from backend.objects.filters.rule import Rule
-from backend.objects.filters.versionControl import VersionControl
+from backend.objects.filters.version_control import VersionControl
 from backend.services.helper_user_tenant import get_tenant_by_id, require_write_tenant
 from backend.services.update import update_rule_sequence
 from backend.utils.logger import set_up_logger
@@ -29,6 +29,8 @@ def create_rule(
     rule_sequence: int = 0,
 ) -> Rule:
     require_write_tenant(actor, tenant_id)
+    if filter.tenant_id != tenant_id:
+        raise ValueError("A rule must belong to the same tenant as its filter.")
     tenant = get_tenant_by_id(tenant_id)
     now = datetime.now(UTC)
     try:
@@ -81,6 +83,8 @@ def get_or_create_rule(
     request_type: str | None = "standard",
 ) -> tuple[Rule, bool]:
     require_write_tenant(actor, tenant_id)
+    if filter.tenant_id != tenant_id:
+        raise ValueError("A rule must belong to the same tenant as its filter.")
     rule, created = Rule.objects.get_or_create(
         filter=filter,
         tenant_id=tenant_id,

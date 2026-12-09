@@ -3,6 +3,7 @@ from django.core.exceptions import PermissionDenied
 from backend.objects.tenant_objects.tenant import Tenant
 from backend.objects.tenant_objects.tenant_user_member import TenantUserMember
 from backend.utils.logger import set_up_logger
+from constants import GLOBAL_TENANT_ID
 
 logger = set_up_logger(__name__)
 
@@ -49,6 +50,12 @@ def is_superadmin(user):
     return user.is_authenticated and user.is_superuser
 
 
+def can_access_device(user, tenant_id, device_tenant_id):
+    return is_superadmin(user) or (
+        int(device_tenant_id) != GLOBAL_TENANT_ID and int(device_tenant_id) == int(tenant_id)
+    )
+
+
 def require_superadmin(user):
     if not is_superadmin(user):
         raise PermissionDenied("Superadmin privileges required.")
@@ -77,6 +84,9 @@ def can_read_tenant(user, tenant):
 
 
 def can_write_tenant(user, tenant):
+    tenant_id = getattr(tenant, "pk", tenant)
+    if tenant_id is not None and int(tenant_id) == GLOBAL_TENANT_ID and not is_superadmin(user):
+        return False
     return is_tenant_admin(user, tenant)
 
 

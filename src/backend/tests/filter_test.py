@@ -3,7 +3,7 @@ import pytest
 from backend.objects.filters.filter import Filter
 from backend.objects.filters.rule import Rule
 from backend.objects.filters.rule_match import RuleMatch
-from backend.objects.filters.versionControl import VersionControl
+from backend.objects.filters.version_control import VersionControl
 from backend.services.filter_objects.create_filter_objects import (
     create_filter,
     create_rule,
@@ -36,14 +36,14 @@ def _create_filter_with_rule(actor, tenant_id, filter_name):
     return filter_obj, rule
 
 
-def test_copy_rule_to_filter_keeps_the_rule_name(superuser, create_testing_tenant):
-    _source_filter, rule = _create_filter_with_rule(superuser, create_testing_tenant.id, "Copy source filter")
+def test_copy_rule_to_filter_keeps_the_rule_name(test_tenant_admin, create_testing_tenant):
+    _source_filter, rule = _create_filter_with_rule(test_tenant_admin, create_testing_tenant.id, "Copy source filter")
     target_filter = create_filter(
-        actor=superuser, tenant_id=create_testing_tenant.id, name="Copy target filter", description=""
+        actor=test_tenant_admin, tenant_id=create_testing_tenant.id, name="Copy target filter", description=""
     )
 
     copy = copy_rule_to_filter(
-        actor=superuser,
+        actor=test_tenant_admin,
         tenant_id=create_testing_tenant.id,
         rule_id=rule.id,
         filter_id=target_filter.id,
@@ -54,12 +54,12 @@ def test_copy_rule_to_filter_keeps_the_rule_name(superuser, create_testing_tenan
     assert copy.filter_id == target_filter.id
 
 
-def test_copy_rule_to_filter_rejects_a_name_already_in_the_filter(superuser, create_testing_tenant):
-    source_filter, rule = _create_filter_with_rule(superuser, create_testing_tenant.id, "Copy source filter")
+def test_copy_rule_to_filter_rejects_a_name_already_in_the_filter(test_tenant_admin, create_testing_tenant):
+    source_filter, rule = _create_filter_with_rule(test_tenant_admin, create_testing_tenant.id, "Copy source filter")
 
     with pytest.raises(ValueError):
         copy_rule_to_filter(
-            actor=superuser,
+            actor=test_tenant_admin,
             tenant_id=create_testing_tenant.id,
             rule_id=rule.id,
             filter_id=source_filter.id,

@@ -1,12 +1,5 @@
 <section class="data-table-container objects-table-container table-container">
-    <input type="hidden" id="interface-page-ingoing-filter-ids" name="ingoing_filter_ids"
-        data-interface-filter-input="in"
-        value="{% for id in ingoing_filter_ids %}{{ id }}{% if not forloop.last %},{% endif %}{% endfor %}">
-    <input type="hidden" id="interface-page-outgoing-filter-ids" name="outgoing_filter_ids"
-        data-interface-filter-input="out"
-        value="{% for id in outgoing_filter_ids %}{{ id }}{% if not forloop.last %},{% endif %}{% endfor %}">
-
-    <table class="data-table objects-table objects-table--interfaces">
+    <table class="data-table objects-table objects-table--interfaces draft-table">
         <thead>
             <tr>
                 {% for header in filters.headers %}
@@ -14,7 +7,8 @@
                 {% endfor %}
             </tr>
         </thead>
-        <tbody id="interfaces-table">
+        <tbody id="interfaces-table"
+            {% if interface %}data-content-url="{% url 'interface-view' interface_id=interface.id %}"{% endif %}>
             {% for row in filters.rows %}
             {% include "partials/objects/_tableRow.html" with row=row headers=filters.headers %}
             {% empty %}

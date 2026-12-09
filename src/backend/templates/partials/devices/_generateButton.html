@@ -1,17 +1,22 @@
 {% load static %}
 <div class="interface-actions">
+    {% comment %}data-has-unsaved-changes lets Generate ACL warn that the unsaved filter changes aren't included.{% endcomment %}
     <button
         class="btn-generate generate-config-btn"
         type="button"
         data-interface-id="{{ interface.id }}"
+        data-has-unsaved-changes="{{ filters.has_changes|yesno:'true,false' }}"
         aria-label="Generate ACL for {{ interface.name }}"
     >
         Generate ACL
         <img class="btn-icon" src="{% static 'images/plus.svg' %}" alt="" aria-hidden="true">
     </button>
 
-    {% url 'post-interface-view' as interface_save_url %}
+    {% if interface %}
+    {% url 'save-interface-filter-draft-view' interface_id=interface.id as interface_save_url %}
+    {% url 'discard-interface-filter-draft-view' interface_id=interface.id as interface_discard_url %}
     {% with draft_label="filter changes for "|add:interface.name %}
-    {% include "partials/_draftActions.html" with draft_discard_handler="discardInterfaceFilterChanges" draft_save_handler="saveInterfaceFilterChanges" draft_save_url=interface_save_url draft_object_id=interface.id %}
+    {% include "partials/_draftActions.html" with draft_discard_handler="discardDraftChanges" draft_save_handler="saveDraftChanges" draft_table_id="interfaces-table" draft_save_url=interface_save_url draft_discard_url=interface_discard_url draft_has_changes=filters.has_changes %}
     {% endwith %}
+    {% endif %}
 </div>

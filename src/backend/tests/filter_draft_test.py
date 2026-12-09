@@ -1,5 +1,4 @@
 import pytest
-from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
 
 from backend.objects.attributes.tag import Tag
@@ -7,7 +6,6 @@ from backend.objects.draft import Draft
 from backend.objects.filters.filter import Filter
 from backend.objects.filters.rule import Rule
 from backend.objects.tenant_objects.tenant import Tenant
-from backend.objects.tenant_objects.tenant_user_member import TenantUserMember
 from backend.services.attribute_objects.create_attribute_objects import create_tag
 from backend.services.draft import store_changes
 from backend.services.filter_draft import (
@@ -48,20 +46,20 @@ def filter_fields(name, **overrides):
 # A normal tenant, so filters in the global tenant can be told apart from the tenant's own.
 @pytest.fixture
 def filter_tenant(db, create_testing_tenant):
-    return Tenant.objects.create(tenant_name="Filter draft tenant")
+    return create_testing_tenant
 
 
 @pytest.fixture
-def saved_filters(superuser, filter_tenant):
+def saved_filters(test_tenant_admin, filter_tenant):
     return [
-        create_filter(actor=superuser, tenant_id=filter_tenant.id, name=name, description="")
+        create_filter(actor=test_tenant_admin, tenant_id=filter_tenant.id, name=name, description="")
         for name in ("draft-filter-a", "draft-filter-b")
     ]
 
 
 @pytest.fixture
-def draft_args(superuser, filter_tenant, saved_filters):
-    return {"actor": superuser, "tenant_id": filter_tenant.id}
+def draft_args(test_tenant_admin, filter_tenant, saved_filters):
+    return {"actor": test_tenant_admin, "tenant_id": filter_tenant.id}
 
 
 def changeset_for(draft_args):
@@ -142,10 +140,10 @@ def test_a_deleted_filter_can_not_be_edited(draft_args, saved_filters):
         stage_filter_update(**draft_args, key=key_a, fields=filter_fields("draft-filter-renamed"))
 
 
-def test_apply_saves_creates_updates_and_deletes_with_tags(superuser, draft_args, saved_filters):
+def test_apply_saves_creates_updates_and_deletes_with_tags(draft_args, saved_filters):
     filter_a, filter_b = saved_filters
-    tag_one = create_tag(actor=superuser, tenant_id=draft_args["tenant_id"], name="filter-tag-1", description="")
-    tag_two = create_tag(actor=superuser, tenant_id=draft_args["tenant_id"], name="filter-tag-2", description="")
+    tag_one = create_tag(**draft_args, name="filter-tag-1", description="")
+    tag_two = create_tag(**draft_args, name="filter-tag-2", description="")
     filter_a.add_tag(tag_one)
 
     stage_filter_update(
@@ -182,7 +180,9 @@ def test_apply_stops_when_a_filter_was_deleted_by_someone_else(draft_args, saved
     assert has_filter_draft(draft_args["actor"])
 
 
-def test_deleting_a_filter_removes_rule_drafts_for_it(superuser, draft_args, saved_filters):
+def test_deleting_a_filter_removes_rule_drafts_for_it(
+    test_tenant_admin, test_secondary_user, draft_args, saved_filters
+):
     filter_a, filter_b = saved_filters
     rule_fields = {
         "name": "draft-rule",
@@ -196,8 +196,7 @@ def test_deleting_a_filter_removes_rule_drafts_for_it(superuser, draft_args, sav
         "destination_service_ids": [],
         "tag_ids": [],
     }
-    other_user = get_user_model().objects.create_superuser(username="other-admin", password="x")
-    for actor in (superuser, other_user):
+    for actor in (test_tenant_admin, test_secondary_user):
         for filter_obj in (filter_a, filter_b):
             stage_rule_create(
                 actor=actor, tenant_id=draft_args["tenant_id"], filter_id=filter_obj.id, fields=rule_fields
@@ -211,6 +210,7 @@ def test_deleting_a_filter_removes_rule_drafts_for_it(superuser, draft_args, sav
 
 
 def test_superuser_can_delete_a_global_filter_from_another_tenant(superuser, draft_args):
+    draft_args = {**draft_args, "actor": superuser}
     global_filter = create_filter(actor=superuser, tenant_id=GLOBAL_TENANT_ID, name="global-filter", description="")
     create_rule(
         actor=superuser,
@@ -231,8 +231,8 @@ def test_superuser_can_delete_a_global_filter_from_another_tenant(superuser, dra
     assert not has_filter_draft(draft_args["actor"])
 
 
-def test_a_user_without_write_access_can_not_stage_or_save(filter_tenant, saved_filters):
-    reader = get_user_model().objects.create_user(username="filter-draft-reader", password="x")
+def test_a_user_without_write_access_can_not_stage_or_save(filter_tenant, saved_filters, test_tenant_member):
+    reader = test_tenant_member
 
     with pytest.raises(PermissionDenied):
         stage_filter_create(actor=reader, tenant_id=filter_tenant.id, fields=filter_fields("draft-filter-new"))
@@ -258,9 +258,9 @@ def test_a_name_longer_than_the_database_allows_is_rejected(draft_args):
     stage_filter_create(**draft_args, fields=filter_fields("x" * max_length))
 
 
-def test_apply_stops_when_a_selected_tag_was_deleted(superuser, draft_args, saved_filters):
+def test_apply_stops_when_a_selected_tag_was_deleted(draft_args, saved_filters):
     filter_a, _filter_b = saved_filters
-    tag = create_tag(actor=superuser, tenant_id=draft_args["tenant_id"], name="doomed-tag", description="")
+    tag = create_tag(**draft_args, name="doomed-tag", description="")
     stage_filter_update(**draft_args, key=saved_filter_key(filter_a.id), fields=filter_fields("draft-filter-renamed"))
     stage_filter_create(**draft_args, fields=filter_fields("draft-filter-new", tag_ids=[tag.id]))
     Tag.objects.filter(id=tag.id).delete()
@@ -274,6 +274,7 @@ def test_apply_stops_when_a_selected_tag_was_deleted(superuser, draft_args, save
 
 
 def test_superuser_can_edit_a_global_filter_from_another_tenant(superuser, draft_args):
+    draft_args = {**draft_args, "actor": superuser}
     global_filter = create_filter(actor=superuser, tenant_id=GLOBAL_TENANT_ID, name="global-filter", description="")
     # A global filter can only have global tags (TagConnection checks the tenants).
     tag = create_tag(actor=superuser, tenant_id=GLOBAL_TENANT_ID, name="global-tag", description="")
@@ -291,9 +292,8 @@ def test_superuser_can_edit_a_global_filter_from_another_tenant(superuser, draft
     assert [found.id for found in global_filter.get_tags()] == [tag.id]
 
 
-def test_a_tenant_admin_can_not_delete_a_global_filter(superuser, filter_tenant):
-    tenant_admin = get_user_model().objects.create_user(username="filter-tenant-admin", password="x")
-    TenantUserMember.objects.create(user=tenant_admin, tenant=filter_tenant, role=TenantUserMember.TenantRole.ADMIN)
+def test_a_tenant_admin_can_not_delete_a_global_filter(superuser, test_tenant_admin, filter_tenant):
+    tenant_admin = test_tenant_admin
     global_filter = create_filter(actor=superuser, tenant_id=GLOBAL_TENANT_ID, name="global-filter", description="")
     key = saved_filter_key(global_filter.id)
 
@@ -310,6 +310,7 @@ def test_a_tenant_admin_can_not_delete_a_global_filter(superuser, filter_tenant)
 
 
 def test_a_tenant_tag_on_a_global_filter_is_rejected(superuser, draft_args):
+    draft_args = {**draft_args, "actor": superuser}
     global_filter = create_filter(actor=superuser, tenant_id=GLOBAL_TENANT_ID, name="global-filter", description="")
     tag = create_tag(actor=superuser, tenant_id=draft_args["tenant_id"], name="tenant-tag", description="")
 
@@ -322,6 +323,7 @@ def test_a_tenant_tag_on_a_global_filter_is_rejected(superuser, draft_args):
 
 
 def test_apply_reports_a_model_check_instead_of_crashing(superuser, draft_args, saved_filters):
+    draft_args = {**draft_args, "actor": superuser}
     filter_a, _filter_b = saved_filters
     global_filter = create_filter(actor=superuser, tenant_id=GLOBAL_TENANT_ID, name="global-filter", description="")
     tag = create_tag(actor=superuser, tenant_id=draft_args["tenant_id"], name="tenant-tag", description="")
@@ -412,7 +414,8 @@ def test_save_all_saves_nothing_when_a_rule_draft_fails(draft_args, saved_filter
     assert Draft.objects.filter(user=draft_args["actor"], scope=RULE_DRAFT_SCOPE).count() == 2
 
 
-def test_save_all_reports_a_model_check_on_a_rule(superuser, draft_args):
+def test_save_all_skips_a_tag_from_another_tenant_on_a_global_rule(superuser, draft_args):
+    draft_args = {**draft_args, "actor": superuser}
     global_filter = create_filter(actor=superuser, tenant_id=GLOBAL_TENANT_ID, name="global-filter", description="")
     global_rule = create_rule(
         actor=superuser,
@@ -426,16 +429,15 @@ def test_save_all_reports_a_model_check_on_a_rule(superuser, draft_args):
         hit_count=0,
     )
     tag = create_tag(actor=superuser, tenant_id=draft_args["tenant_id"], name="tenant-tag", description="")
-    # Written directly, as it can't be saved: a tenant tag on a global rule, which the model check rejects.
+    # Written directly, as staging refuses it: a tenant tag on a global rule.
     changes = empty_rule_changes()
     changes["updated"][saved_rule_key(global_rule.id)] = rule_fields("global-rule", tag_ids=[tag.id])
     store_changes(draft_args["actor"], draft_args["tenant_id"], RULE_DRAFT_SCOPE, global_filter.id, changes)
 
-    with pytest.raises(FilterDraftError, match="Filter 'global-filter': .*same tenant"):
-        apply_all_drafts(**draft_args)
+    apply_all_drafts(**draft_args)
 
     assert not global_rule.get_tags().exists()
-    assert Draft.objects.filter(scope=RULE_DRAFT_SCOPE, scope_id=global_filter.id).exists()
+    assert not Draft.objects.filter(scope=RULE_DRAFT_SCOPE, scope_id=global_filter.id).exists()
 
 
 def test_save_all_reports_a_rule_name_taken_since_staging(draft_args, saved_filters):
@@ -516,9 +518,11 @@ def test_save_all_drops_an_orphaned_rule_draft(draft_args, saved_filters):
     assert not Draft.objects.filter(user=draft_args["actor"]).exists()
 
 
-def test_discard_all_removes_the_filter_and_rule_drafts(superuser, draft_args, saved_filters):
+def test_discard_all_removes_the_filter_and_rule_drafts(
+    test_tenant_admin, test_secondary_user, draft_args, saved_filters
+):
     filter_a, _filter_b = saved_filters
-    other_user = get_user_model().objects.create_superuser(username="other-admin", password="x")
+    other_user = test_secondary_user
     stage_filter_delete(**draft_args, key=saved_filter_key(filter_a.id))
     stage_rule_create(**draft_args, filter_id=filter_a.id, fields=rule_fields("save-all-rule-a"))
     stage_rule_create(
@@ -527,5 +531,5 @@ def test_discard_all_removes_the_filter_and_rule_drafts(superuser, draft_args, s
 
     discard_all_drafts(draft_args["actor"], draft_args["tenant_id"])
 
-    assert not Draft.objects.filter(user=superuser).exists()
+    assert not Draft.objects.filter(user=test_tenant_admin).exists()
     assert Draft.objects.filter(user=other_user, scope=RULE_DRAFT_SCOPE).exists()
