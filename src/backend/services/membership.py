@@ -574,7 +574,7 @@ def copy_rule_to_filter(*, actor: User, tenant_id: int, rule_id: int, filter_id:
         name=source_rule.name,
         description=source_rule.description,
         filter=filter_obj,
-        tenant=source_rule.tenant,
+        tenant=filter_obj.tenant,
         action=source_rule.action,
         enable=source_rule.enable,
         rule_sequence=rule_sequence,

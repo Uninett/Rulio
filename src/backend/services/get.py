@@ -91,11 +91,7 @@ def get_all_rules_with_objects_from_filter(actor: User, tenant_id: int, filter_i
     except Filter.DoesNotExist:
         raise ObjectDoesNotExist(f"Filter with ID {filter_id} does not exist in tenant {tenant_id}.")
 
-    rules = list(
-        filter_obj.rules.filter(tenant_id__in=permitted_tenant_ids)
-        .prefetch_related("matches__object_type")
-        .order_by("rule_sequence", "id")
-    )
+    rules = list(filter_obj.rules.prefetch_related("matches__object_type").order_by("rule_sequence", "id"))
 
     matches_by_type = defaultdict(set)
     all_matches = []
@@ -114,7 +110,7 @@ def get_all_rules_with_objects_from_filter(actor: User, tenant_id: int, filter_i
         if model_class is None:
             continue
 
-        objects = model_class.objects.filter(id__in=object_ids)
+        objects = model_class.objects.filter(id__in=object_ids, tenant_id__in=permitted_tenant_ids)
         object_cache[object_type_id] = {obj.id: obj for obj in objects}
 
     result = []
