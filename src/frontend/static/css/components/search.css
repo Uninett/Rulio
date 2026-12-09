@@ -11,10 +11,6 @@ Border, padding and radius come from the base input style.
     min-height: 2.5rem;
 }
 
-.search-input:focus {
-    outline: 3px solid var(--sds-color-layout-border-subtle);
-}
-
 .search-input-modal {
     width: 100%;
 }
