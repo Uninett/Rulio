@@ -7,6 +7,7 @@ from django.urls import reverse
 from backend.objects.attributes.tag import Tag
 from backend.objects.draft import Draft
 from backend.objects.filters.rule import Rule
+from backend.services.draft import changes_pending, empty_ordered_changes
 from backend.services.filter_draft import (
     FilterDraftError,
     apply_all_drafts,
@@ -24,6 +25,7 @@ from backend.services.filter_draft import (
     stage_filter_update,
 )
 from backend.services.helper_user_tenant import can_write_tenant
+from backend.services.interface_filter_draft import interface_filter_drafts
 from backend.services.rule_draft import RULE_DRAFT_SCOPE, empty_rule_changes, rule_changes_pending
 from backend.views.search import get_global_search_results
 from backend.views.session import get_tenant_context
@@ -166,6 +168,13 @@ def _filter_row(entry: dict, saved_filter: dict | None, user, tenant_id: int, ta
     }
 
 
+def _interface_filter_drafts_pending(user, tenant_id: int) -> bool:
+    return any(
+        changes_pending({**empty_ordered_changes(), **draft.changes})
+        for draft in interface_filter_drafts(user, tenant_id).only("changes")
+    )
+
+
 def get_filters_view(request):
     tenant_id = request.session.get("current_tenant_id")
     if not tenant_id:
@@ -251,8 +260,10 @@ def get_filters_view(request):
         "headers": ["Name", "Description", "Rules", "Tags"],
         "rows": rows,
         "has_changes": filter_changes_pending(changes),
-        # Save All and Discard All also act on the rule drafts of the filters.
-        "has_any_changes": filter_changes_pending(changes) or bool(pending_rule_drafts),
+        # Save All and Discard All also act on the rule drafts of the filters and the interface filter drafts.
+        "has_any_changes": filter_changes_pending(changes)
+        or bool(pending_rule_drafts)
+        or _interface_filter_drafts_pending(request.user, tenant_id),
     }
 
 
@@ -368,8 +379,8 @@ def discard_filter_draft_view(request):
     return HttpResponse(status=204)
 
 
-# Writes the user's filter draft and all their rule drafts in the tenant. On any error nothing is saved and the
-# drafts are kept.
+# Writes the user's filter draft and all their rule and interface filter drafts in the tenant. On any error nothing
+# is saved and the drafts are kept.
 @login_required(login_url="login")
 def save_all_drafts_view(request):
     if request.method != "POST":
@@ -387,7 +398,7 @@ def save_all_drafts_view(request):
     return HttpResponse(status=204)
 
 
-# Throws away the user's filter draft and all their rule drafts in the tenant.
+# Throws away the user's filter draft and all their rule and interface filter drafts in the tenant.
 @login_required(login_url="login")
 def discard_all_drafts_view(request):
     if request.method != "POST":

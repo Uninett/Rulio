@@ -6,6 +6,7 @@ from backend.objects.draft import Draft
 from backend.objects.filters.filter import Filter
 from backend.objects.filters.rule import Rule
 from backend.objects.tenant_objects.filter_interface import FilterInterface
+from backend.objects.tenant_objects.interface import Interface
 from backend.services.delete import delete_filter, remove_tag_from_object
 from backend.services.draft import (
     DraftError,
@@ -27,6 +28,11 @@ from backend.services.get import get_all_tags_from_object
 from backend.services.helper_user_tenant import (
     require_read_tenant,
     require_write_tenant,
+)
+from backend.services.interface_filter_draft import (
+    apply_all_interface_filter_drafts,
+    filter_id_from_key,
+    interface_filter_drafts,
 )
 from backend.services.membership import add_tag_to_object
 from backend.services.rule_draft import (
@@ -324,10 +330,37 @@ def _check_rule_names_now() -> None:
         cursor.execute("SET CONSTRAINTS unique_rule_name_per_filter DEFERRED")
 
 
-# Saves the filter draft and then every rule draft of this user in the tenant, in one transaction, so either
-# everything is saved or nothing is. Rule drafts of filters deleted in the filter draft are dropped by the filter save.
+# A filter can't be deleted in the filter draft and added to an interface in an interface filter draft, since one
+# of the two changes would be lost. Saved links of a deleted filter are fine: deleting the filter removes them.
+def _require_no_links_to_deleted_filters(actor, tenant_id: int) -> None:
+    deleted_keys = set(get_filter_changes(actor, tenant_id)["deleted"])
+    if not deleted_keys:
+        return
+
+    for draft in interface_filter_drafts(actor, tenant_id).order_by("scope_id"):
+        added_keys = [key for key in draft.changes.get("created", {}) if key in deleted_keys]
+        if not added_keys:
+            continue
+        filter_obj = Filter.objects.filter(id=filter_id_from_key(added_keys[0])).first()
+        interface = Interface.objects.filter(id=draft.scope_id).first()
+        if filter_obj is None or interface is None:
+            continue
+        raise FilterDraftError(
+            f"Filter '{filter_obj.name}' is deleted in your filter changes but added to interface "
+            f"'{interface.name}' in your interface changes. Undo one of the changes and save again."
+        )
+
+
+# Saves every draft of this user in the tenant, in one transaction, so either everything is saved or nothing is:
+# the interface filter drafts, then the filter draft, then the rule drafts. Interface links are saved before
+# filters are deleted, so deleting a filter also removes the links just saved for it. Rule drafts of filters
+# deleted in the filter draft are dropped by the filter save.
 @transaction.atomic
 def apply_all_drafts(*, actor, tenant_id: int) -> None:
+    require_write_tenant(actor, tenant_id)
+    _require_no_links_to_deleted_filters(actor, tenant_id)
+
+    apply_all_interface_filter_drafts(actor=actor, tenant_id=tenant_id)
     apply_filter_draft(actor=actor, tenant_id=tenant_id)
 
     # Read after the filter save, so the rule drafts it dropped are left out.
@@ -359,8 +392,9 @@ def apply_all_drafts(*, actor, tenant_id: int) -> None:
             raise FilterDraftError(f"Filter '{filter_obj.name}': {exc}") from exc
 
 
-# Throws away the filter draft and every rule draft of this user in the tenant.
+# Throws away the filter draft and every rule and interface filter draft of this user in the tenant.
 @transaction.atomic
 def discard_all_drafts(actor, tenant_id: int) -> None:
     discard_filter_draft(actor, tenant_id)
     Draft.objects.filter(user=actor, tenant_id=tenant_id, scope=RULE_DRAFT_SCOPE).delete()
+    interface_filter_drafts(actor, tenant_id).delete()

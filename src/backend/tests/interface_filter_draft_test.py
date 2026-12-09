@@ -9,7 +9,13 @@ from backend.objects.tenant_objects.tenant import Tenant
 from backend.objects.tenant_objects.tenant_user_member import TenantUserMember
 from backend.services import interface_filter_draft
 from backend.services.draft import DraftError
-from backend.services.filter_draft import saved_filter_key
+from backend.services.filter_draft import (
+    FilterDraftError,
+    apply_all_drafts,
+    discard_all_drafts,
+    saved_filter_key,
+    stage_filter_delete,
+)
 from backend.services.filter_objects.create_filter_objects import create_filter
 from backend.services.interface_filter_draft import (
     INTERFACE_FILTER_DRAFT_SCOPES,
@@ -378,5 +384,94 @@ def test_discard_removes_both_directions(draft_args, filters):
     stage_interface_filter_selection(**draft_args, direction="out", selection=[(filter_c.id, True)], moved_ids=[])
 
     discard_interface_filter_drafts(draft_args["actor"], draft_args["tenant_id"], draft_args["interface_id"])
+
+    assert not has_interface_draft(draft_args["actor"])
+
+
+"""
+====================================================================
+Save All / Discard All
+====================================================================
+"""
+
+
+def test_save_all_saves_interface_filter_drafts(draft_args, interface, filters):
+    filter_c = filters[2]
+    stage_interface_filter_selection(**draft_args, direction="out", selection=[(filter_c.id, False)], moved_ids=[])
+
+    apply_all_drafts(actor=draft_args["actor"], tenant_id=draft_args["tenant_id"])
+
+    assert saved_links(interface, "out") == [(filter_c.id, 1, False)]
+    assert not has_interface_draft(draft_args["actor"])
+
+
+def test_save_all_refuses_adding_a_filter_that_is_deleted_in_the_same_save(draft_args, interface, filters):
+    filter_c = filters[2]
+    stage_interface_filter_selection(**draft_args, direction="out", selection=[(filter_c.id, True)], moved_ids=[])
+    stage_filter_delete(actor=draft_args["actor"], tenant_id=draft_args["tenant_id"], key=key(filter_c))
+
+    with pytest.raises(FilterDraftError, match="iface-filter-c"):
+        apply_all_drafts(actor=draft_args["actor"], tenant_id=draft_args["tenant_id"])
+
+    assert Filter.objects.filter(id=filter_c.id).exists()
+    assert saved_links(interface, "out") == []
+
+
+def test_save_all_removes_saved_links_of_a_deleted_filter(draft_args, interface, filters):
+    filter_a, filter_b, _filter_c = filters
+    stage_interface_filter_enable_toggle(**draft_args, direction="in", key=key(filter_b))
+    stage_filter_delete(actor=draft_args["actor"], tenant_id=draft_args["tenant_id"], key=key(filter_b))
+
+    apply_all_drafts(actor=draft_args["actor"], tenant_id=draft_args["tenant_id"])
+
+    assert not Filter.objects.filter(id=filter_b.id).exists()
+    assert saved_links(interface) == [(filter_a.id, 1, True)]
+    assert not has_interface_draft(draft_args["actor"])
+
+
+def test_save_all_numbers_the_links_after_a_reorder_and_a_filter_delete(draft_args, interface, filters):
+    filter_a, filter_b, filter_c = filters
+    stage_interface_filter_selection(
+        **draft_args,
+        direction="in",
+        selection=[(filter_c.id, True), (filter_b.id, False), (filter_a.id, True)],
+        moved_ids=[filter_c.id],
+    )
+    apply_interface_filter_draft(**draft_args)
+    # Saved: c=1, b=2, a=3. The interface draft saves a=1, b=2, c=3, and the filter draft then deletes b.
+    stage_interface_filter_selection(
+        **draft_args,
+        direction="in",
+        selection=[(filter_a.id, True), (filter_b.id, False), (filter_c.id, True)],
+        moved_ids=[filter_a.id],
+    )
+    stage_filter_delete(actor=draft_args["actor"], tenant_id=draft_args["tenant_id"], key=key(filter_b))
+
+    apply_all_drafts(actor=draft_args["actor"], tenant_id=draft_args["tenant_id"])
+
+    assert saved_links(interface) == [(filter_a.id, 1, True), (filter_c.id, 2, True)]
+
+
+def test_save_all_drops_drafts_of_a_deleted_interface(draft_args, interface, filters):
+    stage_interface_filter_selection(**draft_args, direction="in", selection=[], moved_ids=[])
+    interface.device.delete()
+
+    apply_all_drafts(actor=draft_args["actor"], tenant_id=draft_args["tenant_id"])
+
+    assert not has_interface_draft(draft_args["actor"])
+
+
+def test_save_all_names_the_interface_when_it_fails(draft_args, interface, filters, failing_out_direction):
+    filter_c = filters[2]
+    stage_interface_filter_selection(**draft_args, direction="out", selection=[(filter_c.id, True)], moved_ids=[])
+
+    with pytest.raises(DraftError, match=f"Interface '{interface.name}': Out direction failed."):
+        apply_all_drafts(actor=draft_args["actor"], tenant_id=draft_args["tenant_id"])
+
+
+def test_discard_all_removes_interface_filter_drafts(draft_args, filters):
+    stage_interface_filter_selection(**draft_args, direction="in", selection=[], moved_ids=[])
+
+    discard_all_drafts(draft_args["actor"], draft_args["tenant_id"])
 
     assert not has_interface_draft(draft_args["actor"])
