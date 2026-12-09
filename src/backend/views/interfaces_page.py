@@ -1,18 +1,21 @@
 from django.contrib.auth.decorators import login_required
-from django.db import transaction
+from django.core.exceptions import PermissionDenied
 from django.http import Http404, HttpResponse
 from django.shortcuts import render
 from django.urls import reverse
 
 from backend.objects.filters.filter import Filter
-from backend.objects.tenant_objects.filter_interface import FilterInterface
-from backend.objects.tenant_objects.interface import Interface
-from backend.services.get import (
-    get_all_filters_from_interface,
-    get_object_by_type_and_id,
-)
+from backend.services.draft import DraftError, changes_pending
 from backend.services.helper_user_tenant import can_write_tenant
-from backend.services.membership import add_filter_to_interface
+from backend.services.interface_filter_draft import (
+    INTERFACE_DIRECTION_LABELS,
+    apply_interface_filter_draft,
+    build_interface_filter_changeset,
+    discard_interface_filter_drafts,
+    load_interface_filter_state,
+    stage_interface_filter_enable_toggle,
+    stage_interface_filter_selection,
+)
 from backend.utils.logger import set_up_logger
 from backend.views.search import get_global_search_results
 from backend.views.session import get_tenant_context
@@ -20,29 +23,58 @@ from constants import GLOBAL_TENANT_ID
 
 logger = set_up_logger(__name__)
 
+SELECTOR_TYPE_BY_DIRECTION = {"in": "ingoing_filter", "out": "outgoing_filter"}
+DIRECTION_BY_SELECTOR_TYPE = {
+    selector_type: direction for direction, selector_type in SELECTOR_TYPE_BY_DIRECTION.items()
+}
 
-# def build_interface_filters(interface):
-#     filter_links = (
-#         FilterInterface.objects.filter(interface_id=interface.id, enable=True)
-#         .select_related("filter", "interface_direction")
-#         .order_by("policy_sequence")
-#     )
-@login_required(login_url="login")
-def get_interface_page(request):
-    request.session["active_page"] = "interfaces"
-    return render(
-        request,
-        "interface_filters.html",
-        {
-            "active_page": "interfaces",
-            "page_title": "Interfaces",
-            "object_type": "interfaces",
-            "add_button_label": "Add Filter",
-            "interfaces": interface_view(request),
-            "search_results": get_global_search_results(request),
-            **get_tenant_context(request),
-        },
-    )
+
+"""
+====================================================================
+Interface Page
+====================================================================
+"""
+
+
+# One filter row in a direction's list, with the same diff colours as the rules table. A moved row is yellow,
+# unless its enable toggle also changed, since that colour (green or red) takes precedence.
+def _interface_filter_row(entry: dict, interface_id: int, direction: str) -> dict:
+    enabled = entry["fields"]["enable"]
+    is_removed = entry["status"] == "removed"
+
+    if entry["status"] == "added":
+        diff_classes = "row-diff-added"
+    elif is_removed:
+        diff_classes = "row-diff-removed"
+    elif entry["enable_changed"]:
+        diff_classes = "row-diff-enabled-on" if enabled else "row-diff-enabled-off"
+    elif entry["moved"]:
+        diff_classes = "row-diff-changed"
+    else:
+        diff_classes = ""
+
+    enable_was = None
+    if entry["enable_changed"]:
+        previous = "Enabled" if entry["previous_fields"]["enable"] else "Disabled"
+        enable_was = f"Changed from {previous} to {'Enabled' if enabled else 'Disabled'}"
+
+    return {
+        "key": entry["key"],
+        "id": entry["filter_id"],
+        "name": entry["name"],
+        "description": entry["description"],
+        "enabled": enabled,
+        "sequence": entry["sequence"],
+        "previous_sequence": entry["previous_sequence"],
+        "moved": entry["moved"],
+        "is_removed": is_removed,
+        "diff_classes": diff_classes,
+        "enable_was": enable_was,
+        "toggle_url": reverse(
+            "toggle-interface-filter-enable-view",
+            kwargs={"interface_id": interface_id, "direction": direction, "row_key": entry["key"]},
+        ),
+    }
 
 
 @login_required(login_url="login")
@@ -57,7 +89,7 @@ def interface_view(request, interface_id):
             "object_type": "interfaces",
             "device": None,
             "interface": None,
-            "filters": {"headers": ["Direction", "Filters", ""], "rows": []},
+            "filters": {"headers": ["Direction", "Filters", ""], "rows": [], "has_changes": False},
             **get_tenant_context(request),
         }
 
@@ -67,68 +99,40 @@ def interface_view(request, interface_id):
         return render(request, "interface_filters.html", context)
 
     tenant_id = int(tenant_id)
-    # headers = ["Filter Name", "Filter Description", "Direction", "Policy Sequence", "Enable", ""]
-    # rows_ingoing = []
-    # rows_outgoing = []
     headers = ["Direction", "Filters", ""]
     rows = []
-    ingoing_filter_ids = []
-    outgoing_filter_ids = []
+    has_changes = False
 
-    try:
-        selected_interface = Interface.objects.select_related("device").get(id=interface_id)
-    except Interface.DoesNotExist:
-        raise Http404(f"Interface with ID {interface_id} does not exist.")
-
-    device = get_object_by_type_and_id(
-        actor=request.user,
-        tenant_id=tenant_id,
-        object_type="device",
-        object_id=selected_interface.device_id,
-    )
-
-    for direction in ["in", "out"]:
-        filter_objects = get_all_filters_from_interface(
-            actor=request.user,
-            tenant_id=tenant_id,
-            interface_id=selected_interface.id,
-            direction=direction,
-        )
-
-        filters_for_direction = []
-
-        for filter_object in filter_objects:
-            filters_for_direction.append(
-                {
-                    "id": filter_object.id,
-                    "name": getattr(filter_object, "name", "") or "",
-                    "description": getattr(filter_object, "description", "") or "",
-                    "enabled": bool(getattr(filter_object, "interface_enable", False)),
-                    "sequence": getattr(filter_object, "policy_sequence", "") or "",
-                }
+    # The rows show the saved filter links with this user's unsaved changes applied.
+    for direction, direction_label in INTERFACE_DIRECTION_LABELS.items():
+        try:
+            interface, baseline, _baseline_by_key, changes = load_interface_filter_state(
+                request.user, tenant_id, interface_id, direction
             )
+        except DraftError:
+            raise Http404(f"Interface with ID {interface_id} does not exist.")
 
-        direction_label = "Ingoing" if direction == "in" else "Outgoing"
-        if direction == "in":
-            ingoing_filter_ids = [filter_object.id for filter_object in filter_objects]
-        else:
-            outgoing_filter_ids = [filter_object.id for filter_object in filter_objects]
-
-        selector_type = "ingoing_filter" if direction == "in" else "outgoing_filter"
+        device = interface.device
+        has_changes = has_changes or changes_pending(changes)
+        filter_rows = [
+            _interface_filter_row(entry, interface.id, direction)
+            for entry in build_interface_filter_changeset(baseline, changes)
+        ]
+        selector_url = reverse(
+            "interface-selector-modal", kwargs={"selector_type": SELECTOR_TYPE_BY_DIRECTION[direction]}
+        )
 
         rows.append(
             {
-                "id": f"interface-{selected_interface.id}-{direction}",
+                "id": f"interface-{interface.id}-{direction}",
                 "direction": direction,
-                "edit_url": (
-                    f"{reverse('interface-selector-modal', kwargs={'selector_type': selector_type})}"
-                    f"?standalone=1&interface_id={selected_interface.id}"
-                ),
+                "edit_url": f"{selector_url}?interface_id={interface.id}",
                 "is_global": device.tenant_id == GLOBAL_TENANT_ID,
                 "can_write": can_write_tenant(request.user, device.tenant_id),
+                # The count is the filters there will be after saving.
                 "cells": [
                     direction_label,
-                    len(filters_for_direction),
+                    sum(1 for row in filter_rows if not row["is_removed"]),
                 ],
                 "expand": [
                     {
@@ -139,35 +143,33 @@ def interface_view(request, interface_id):
                             "Description",
                             "Enabled",
                         ],
-                        "value": filters_for_direction,
+                        "value": filter_rows,
                         "modal_on_dblclick": True,
                     },
                 ],
             }
         )
 
-    page_title = selected_interface.name
     breadcrumbs = [
         {"label": "Devices", "url": reverse("devices")},
         {"label": device.name, "url": f"{reverse('devices')}?expand_id=device-{device.id}"},
-        {"label": selected_interface.name, "url": None},
+        {"label": interface.name, "url": None},
     ]
     context = {
         "active_page": "interfaces",
-        "title": selected_interface.name,
-        "page_title": page_title,
+        "title": interface.name,
+        "page_title": interface.name,
         "breadcrumbs": breadcrumbs,
         "object_type": "interfaces",
         "device": device,
-        "interface": selected_interface,
+        "interface": interface,
         "current_device_id": device.id,
-        "current_interface_id": selected_interface.id,
-        "ingoing_filter_ids": ingoing_filter_ids,
-        "outgoing_filter_ids": outgoing_filter_ids,
+        "current_interface_id": interface.id,
         "search_results": get_global_search_results(request),
         "filters": {
             "headers": headers,
             "rows": rows,
+            "has_changes": has_changes,
         },
         **get_tenant_context(request),
     }
@@ -178,137 +180,112 @@ def interface_view(request, interface_id):
     return render(request, "interface_filters.html", context)
 
 
-def parse_filter_selection(raw: str, default_enabled: bool) -> list[tuple[int, bool]]:
-    parsed = []
+"""
+====================================================================
+Interface Filter Draft Actions
+====================================================================
+"""
+
+
+# Reads the editor's selection: "id:enabled" tokens in policy order, e.g. "3:true,7:false".
+def _parse_filter_selection(raw: str) -> list[tuple[int, bool]]:
+    selection = []
     for token in raw.split(","):
         token = token.strip()
         if not token:
             continue
-        if ":" in token:
-            id_part, enabled_part = token.split(":", 1)
-            parsed.append((int(id_part), enabled_part.strip().lower() == "true"))
-        else:
-            parsed.append((int(token), default_enabled))
-    return parsed
+        filter_id, _separator, enabled = token.partition(":")
+        try:
+            selection.append((int(filter_id), enabled.strip().lower() != "false"))
+        except ValueError:
+            raise DraftError("Invalid filter selection.")
+    return selection
 
 
-def render_interface_form_error(request, object_data: dict, error_message: str, status: int = 400):
-    return render(
-        request,
-        "partials/modals/_modal_form.html",
-        {
-            "modal_object_type": "interfaces",
-            "modal_content_partial": "partials/modals/_interface_form.html",
-            "modal_supports_types": False,
-            "object_data": object_data,
-            "error_message": error_message,
-        },
-        status=status,
-    )
-
-
-@login_required(login_url="login")
-@transaction.atomic
-def post_interface_view(request):
-    tenant_id_raw = request.session.get("current_tenant_id")
-    interface_id_raw = request.POST.get("interface_id", "").strip()
-    enable = request.POST.get("enable") == "on"
-
-    ingoing_filter_ids_raw = request.POST.get("ingoing_filter_ids", "")
-    outgoing_filter_ids_raw = request.POST.get("outgoing_filter_ids", "")
-    object_data = {
-        "interface_id": interface_id_raw,
-        "enable": enable,
-        "ingoing_filter_ids": [value.strip() for value in ingoing_filter_ids_raw.split(",") if value.strip()],
-        "outgoing_filter_ids": [value.strip() for value in outgoing_filter_ids_raw.split(",") if value.strip()],
-        "ingoing_filter_names": [],
-        "outgoing_filter_names": [],
-    }
-
-    if not tenant_id_raw:
-        return render_interface_form_error(request, object_data, "Tenant not set.")
-
+def _parse_filter_ids(raw: str) -> list[int]:
     try:
-        tenant_id = int(tenant_id_raw)
-        interface_id = int(interface_id_raw)
-    except (TypeError, ValueError):
-        return render_interface_form_error(request, object_data, "Invalid tenant or interface id.")
-
-    interface = Interface.objects.filter(id=interface_id, device__tenant_id=tenant_id).first()
-    if interface is None:
-        return render_interface_form_error(request, object_data, "Interface not found.")
-
-    try:
-        ingoing_filter_selection = parse_filter_selection(ingoing_filter_ids_raw, enable)
-        outgoing_filter_selection = parse_filter_selection(outgoing_filter_ids_raw, enable)
+        return [int(value) for value in raw.split(",") if value.strip()]
     except ValueError:
-        return render_interface_form_error(request, object_data, "Invalid filter ids.")
+        raise DraftError("Invalid filter selection.")
 
-    ingoing_ids = [filter_id for filter_id, _ in ingoing_filter_selection]
-    outgoing_ids = [filter_id for filter_id, _ in outgoing_filter_selection]
-    all_selected_ids = set(ingoing_ids) | set(outgoing_ids)
 
-    valid_filter_ids = set(
-        Filter.objects.filter(id__in=all_selected_ids, tenant_id__in=[tenant_id, GLOBAL_TENANT_ID]).values_list(
-            "id", flat=True
-        )
-    )
+# Runs a draft action in the current tenant. Errors are returned as text, which postDraftAction shows the user.
+def _interface_draft_response(request, error_prefix: str, action) -> HttpResponse:
+    if request.method != "POST":
+        return HttpResponse("Method not allowed.", status=405)
 
-    invalid_ids = [filter_id for filter_id in all_selected_ids if filter_id not in valid_filter_ids]
-    if invalid_ids:
-        return render_interface_form_error(
-            request,
-            object_data,
-            f"Invalid filter selection: {', '.join(str(value) for value in sorted(set(invalid_ids)))}",
-        )
+    tenant_id_raw = request.session.get("current_tenant_id")
+    if not tenant_id_raw:
+        return HttpResponse("No tenant selected.", status=400)
 
     try:
-        for sequence, (filter_id, filter_enabled) in enumerate(ingoing_filter_selection, start=1):
-            add_filter_to_interface(
-                actor=request.user,
-                tenant_id=tenant_id,
-                filter_id=filter_id,
-                interface_id=interface_id,
-                policy_sequence=sequence,
-                enable=filter_enabled,
-                direction="in",
-            )
-
-        for sequence, (filter_id, filter_enabled) in enumerate(outgoing_filter_selection, start=1):
-            add_filter_to_interface(
-                actor=request.user,
-                tenant_id=tenant_id,
-                filter_id=filter_id,
-                interface_id=interface_id,
-                policy_sequence=sequence,
-                enable=filter_enabled,
-                direction="out",
-            )
-
-        FilterInterface.objects.filter(
-            interface_id=interface_id,
-            direction="in",
-        ).exclude(filter_id__in=ingoing_ids).delete()
-
-        FilterInterface.objects.filter(
-            interface_id=interface_id,
-            direction="out",
-        ).exclude(filter_id__in=outgoing_ids).delete()
-
-    except (ValueError, TimeoutError, OSError) as exc:
-        return render_interface_form_error(request, object_data, f"Unable to update interface filters: {exc}")
+        action(int(tenant_id_raw))
+    except PermissionDenied as exc:
+        return HttpResponse(f"{error_prefix}: {exc}", status=403)
+    except ValueError as exc:
+        return HttpResponse(f"{error_prefix}: {exc}", status=400)
 
     return HttpResponse(status=204)
 
 
+# Replaces one direction's filter list in the user's draft with the selection from the filter editor.
+@login_required(login_url="login")
+def stage_interface_filters_view(request, interface_id, direction):
+    def action(tenant_id):
+        stage_interface_filter_selection(
+            actor=request.user,
+            tenant_id=tenant_id,
+            interface_id=interface_id,
+            direction=direction,
+            selection=_parse_filter_selection(request.POST.get("filters", "")),
+            moved_ids=_parse_filter_ids(request.POST.get("moved", "")),
+        )
+
+    return _interface_draft_response(request, "Could not update filters", action)
+
+
+# row_key is "filter-<id>".
+@login_required(login_url="login")
+def toggle_interface_filter_enable_view(request, interface_id, direction, row_key):
+    def action(tenant_id):
+        stage_interface_filter_enable_toggle(
+            actor=request.user, tenant_id=tenant_id, interface_id=interface_id, direction=direction, key=row_key
+        )
+
+    return _interface_draft_response(request, "Could not change filter", action)
+
+
+# Writes the user's drafts for both directions of the interface. On any error nothing is saved and the drafts are kept.
+@login_required(login_url="login")
+def save_interface_filter_draft_view(request, interface_id):
+    def action(tenant_id):
+        apply_interface_filter_draft(actor=request.user, tenant_id=tenant_id, interface_id=interface_id)
+
+    return _interface_draft_response(request, "Could not save filter changes", action)
+
+
+# Throws away the user's drafts for both directions of the interface.
+@login_required(login_url="login")
+def discard_interface_filter_draft_view(request, interface_id):
+    def action(tenant_id):
+        discard_interface_filter_drafts(request.user, tenant_id, interface_id)
+
+    return _interface_draft_response(request, "Could not discard filter changes", action)
+
+
+"""
+====================================================================
+Filter Editor Modal
+====================================================================
+"""
+
+
+# The editor for one direction of an interface. The selected list is the user's draft (order, enabled and the
+# filters they dragged), so reopening the editor shows the unsaved changes.
 @login_required(login_url="login")
 def get_interface_filter_selector_modal(request, selector_type: str):
-    supported_selector_types = {
-        "ingoing_filter",
-        "outgoing_filter",
-    }
-
-    if selector_type not in supported_selector_types:
+    direction = DIRECTION_BY_SELECTOR_TYPE.get(selector_type)
+    if direction is None:
         return HttpResponse(f"Unsupported interface selector type: {selector_type!r}", status=400)
 
     tenant_id_raw = request.session.get("current_tenant_id")
@@ -317,51 +294,57 @@ def get_interface_filter_selector_modal(request, selector_type: str):
 
     try:
         tenant_id = int(tenant_id_raw)
+        interface_id = int(request.GET.get("interface_id", ""))
     except (TypeError, ValueError):
-        return HttpResponse("Invalid tenant selected.", status=400)
+        return HttpResponse("Invalid tenant or interface selected.", status=400)
 
-    selected_ids_raw = request.GET.get("selected_ids", "")
-    selected_object_ids = {value.strip() for value in selected_ids_raw.split(",") if value.strip()}
+    try:
+        interface, baseline, _baseline_by_key, changes = load_interface_filter_state(
+            request.user, tenant_id, interface_id, direction
+        )
+    except DraftError as exc:
+        return HttpResponse(str(exc), status=400)
 
-    filters = Filter.objects.filter(tenant_id__in=[tenant_id, GLOBAL_TENANT_ID]).order_by("name")
-    item_options = [
+    moved_keys = set(changes["moved"])
+    selected_items = [
+        {
+            "selector_id": str(entry["filter_id"]),
+            "name": entry["name"],
+            "description": entry["description"],
+            "enabled": entry["fields"]["enable"],
+            "moved": entry["key"] in moved_keys,
+        }
+        for entry in build_interface_filter_changeset(baseline, changes)
+        if entry["status"] != "removed"
+    ]
+    selected_ids = {item["selector_id"] for item in selected_items}
+
+    # A filter added from the available list starts with the filter's own enable setting.
+    available_items = [
         {
             "selector_id": str(filter_obj.id),
             "name": filter_obj.name,
             "description": filter_obj.description,
             "enabled": filter_obj.enable,
         }
-        for filter_obj in filters
+        for filter_obj in Filter.objects.filter(
+            tenant_id__in=[interface.device.tenant_id, GLOBAL_TENANT_ID]
+        ).order_by("name")
+        if str(filter_obj.id) not in selected_ids
     ]
 
-    direction_label = "Ingoing" if selector_type == "ingoing_filter" else "Outgoing"
-    interface_direction = "in" if selector_type == "ingoing_filter" else "out"
-
-    if request.GET.get("standalone") == "1":
-        return render(
-            request,
-            "partials/modals/_interface_filter_editor_modal.html",
-            {
-                "modal_title": f"Edit {direction_label} Filters",
-                "selector_type": selector_type,
-                "interface_direction": interface_direction,
-                "object_kind": "filters",
-                "selected_object_ids": selected_object_ids,
-                "item_options": item_options,
-            },
-        )
-
-    context = {
-        "modal_title": f"Edit {direction_label} Filters",
-        "modal_mode": "submodal",
-        "modal_object_type": "rule-selector",
-        "modal_content_partial": "partials/modals/_interface_selector_modal.html",
-        "modal_instance_id": f"submodal-{selector_type}",
-        "modal_is_submodal": True,
-        "selector_type": selector_type,
-        "object_kind": "filters",
-        "selected_object_ids": selected_object_ids,
-        "item_options": item_options,
-    }
-
-    return render(request, "partials/_modal.html", context)
+    return render(
+        request,
+        "partials/modals/_interface_filter_editor_modal.html",
+        {
+            "modal_title": f"Edit {INTERFACE_DIRECTION_LABELS[direction]} Filters",
+            "selector_type": selector_type,
+            "interface_direction": direction,
+            "object_kind": "filters",
+            "selected_items": selected_items,
+            "available_items": available_items,
+            "stage_url": reverse(
+                "stage-interface-filters-view", kwargs={"interface_id": interface.id, "direction": direction}
+            ),
+        },
+    )

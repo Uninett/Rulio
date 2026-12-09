@@ -610,9 +610,12 @@ def test_interface_page_renders_shared_draft_buttons(authenticated_client, devic
     assert response.status_code == 200
     assert "draft-save-btn" in content
     assert "toggleDifferences(this)" in content
-    assert "saveInterfaceFilterChanges(this)" in content
-    assert f'data-object-id="{interface.id}"' in content
-    assert f'data-save-url="{reverse("post-interface-view")}"' in content
+    assert "saveDraftChanges(this)" in content
+    assert 'data-draft-table="interfaces-table"' in content
+    assert (
+        f'data-save-url="{reverse("save-interface-filter-draft-view", kwargs={"interface_id": interface.id})}"'
+        in content
+    )
 
 
 # Reads the options of each <select> by id, as {select_id: [option attributes, with the option text as "text"]}.

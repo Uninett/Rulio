@@ -5,7 +5,6 @@ from django.shortcuts import render
 from django.urls import reverse
 
 from backend.objects.tenant_objects.tenant import Tenant
-from backend.services.get import get_all_filters_from_interface
 from backend.utils.logger import set_up_logger
 from backend.views.modal import get_group_options_view, get_item_options_view
 from backend.views.search import get_tags_search_results
@@ -151,16 +150,6 @@ def get_add_modal_config(object_type):
             "refresh_url": reverse("tags"),
             "modal_refresh_target": "#tags-content",
         },
-        "interfaces": {
-            "title": "Edit Interface Filters",
-            "supports_types": False,
-            "form_partial": "partials/modals/_interface_form.html",
-            "post_url": reverse("post-interface-view"),
-            "target": "#modal-container",
-            "swap": "innerHTML",
-            "refresh_url": "",
-            "modal_refresh_target": "#devices-content",
-        },
     }
     config = configs.get(object_type)
     if config is None:  # Throw error if object_type is not found in configs
@@ -172,7 +161,6 @@ def get_add_modal_config(object_type):
 # Render the Add modal with the default form for the selected object type.
 @login_required(login_url="login")
 def get_add_modal(request, object_type):
-    tenant_id = int(request.session.get("current_tenant_id")) if request.session.get("current_tenant_id") else None
     config = get_add_modal_config(object_type)
 
     if config.get("supports_types"):
@@ -200,46 +188,6 @@ def get_add_modal(request, object_type):
         # get_rules_view() needs filter_id to load the correct rules.
         if filter_id:
             modal_refresh_url = reverse("rules-content", kwargs={"filter_id": filter_id})
-
-    if object_type == "interfaces":
-        interface_id_raw = request.GET.get("interface_id", "")
-
-        if not tenant_id:
-            raise Http404("No tenant selected for interface modal.")
-
-        try:
-            interface_id = int(interface_id_raw)
-        except (TypeError, ValueError):
-            raise Http404("Missing or invalid interface id.")
-
-        ingoing_filters = get_all_filters_from_interface(
-            actor=request.user,
-            tenant_id=tenant_id,
-            interface_id=interface_id,
-            direction="in",
-        )
-        outgoing_filters = get_all_filters_from_interface(
-            actor=request.user,
-            tenant_id=tenant_id,
-            interface_id=interface_id,
-            direction="out",
-        )
-
-        modal_refresh_url = reverse(
-            "interface-view",
-            kwargs={
-                "interface_id": interface_id,
-            },
-        )
-
-        object_data = {
-            "interface_id": interface_id,
-            "ingoing_filter_ids": [f.id for f in ingoing_filters],
-            "ingoing_filter_names": [f.name for f in ingoing_filters],
-            "outgoing_filter_ids": [f.id for f in outgoing_filters],
-            "outgoing_filter_names": [f.name for f in outgoing_filters],
-            "enable": True,
-        }
 
     context = {
         "modal_title": config["title"],

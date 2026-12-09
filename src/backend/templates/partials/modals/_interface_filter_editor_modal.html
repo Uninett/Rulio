@@ -23,8 +23,8 @@
                 <button class="btn btn-ghost btn--danger" type="button" onclick="closeModal(event)">
                     Cancel
                 </button>
-                <button class="btn btn-save" type="button"
-                    onclick="applyInterfaceRowFilterSelection('{{ selector_type }}', '{{ interface_direction }}', this)">
+                <button class="btn btn-save" type="button" data-stage-url="{{ stage_url }}"
+                    onclick="applyInterfaceRowFilterSelection(this)">
                     Apply
                 </button>
             </div>

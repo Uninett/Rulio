@@ -243,31 +243,31 @@ Interface Table (inside device / interface detail rows)
     cursor: pointer;
 }
 
-/* Pending-change highlighting, on interface filter rows (classes set from app.js)
-   and on .draft-table rows, e.g. the rules table (classes set by the server, hidden by .diff-hidden from app.js) */
-.objects-interface-table-row.row-diff-added,
-.objects-interface-table-row.row-diff-enabled-on,
+/* Pending-change highlighting on .draft-table rows, e.g. the rules table and the interface filter rows
+   (classes set by the server, hidden by .diff-hidden from app.js) */
+.draft-table:not(.diff-hidden) .objects-interface-table-row.row-diff-added,
+.draft-table:not(.diff-hidden) .objects-interface-table-row.row-diff-enabled-on,
 .draft-table:not(.diff-hidden) .main-row.row-diff-added,
 .draft-table:not(.diff-hidden) .main-row.row-diff-enabled-on {
     background-color: var(--diff-added-bg);
     color: var(--diff-added-text);
 }
 
-.objects-interface-table-row.row-diff-removed,
-.objects-interface-table-row.row-diff-enabled-off,
+.draft-table:not(.diff-hidden) .objects-interface-table-row.row-diff-removed,
+.draft-table:not(.diff-hidden) .objects-interface-table-row.row-diff-enabled-off,
 .draft-table:not(.diff-hidden) .main-row.row-diff-removed,
 .draft-table:not(.diff-hidden) .main-row.row-diff-enabled-off {
     background-color: var(--diff-removed-bg);
     color: var(--diff-removed-text);
 }
 
-.objects-interface-table-row.row-diff-changed,
+.draft-table:not(.diff-hidden) .objects-interface-table-row.row-diff-changed,
 .draft-table:not(.diff-hidden) .main-row.row-diff-changed {
     background-color: var(--diff-changed-bg);
     color: var(--diff-changed-text);
 }
 
-.objects-interface-table-row.row-diff-removed,
+.draft-table:not(.diff-hidden) .objects-interface-table-row.row-diff-removed,
 .draft-table:not(.diff-hidden) .main-row.row-diff-removed {
     text-decoration: line-through;
 }
@@ -288,7 +288,9 @@ Interface Table (inside device / interface detail rows)
    !important, because expandRow shows details rows with an inline display style. */
 .rules-table.diff-hidden .main-row.row-diff-removed,
 .rules-table.diff-hidden .main-row.row-diff-removed+.details-row,
-.rules-table.diff-hidden .rule-seq-previous {
+.rules-table.diff-hidden .rule-seq-previous,
+.draft-table.diff-hidden .objects-interface-table-row.row-diff-removed,
+.draft-table.diff-hidden .draft-seq-previous {
     display: none !important;
 }
 

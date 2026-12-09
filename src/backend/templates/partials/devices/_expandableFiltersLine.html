@@ -1,3 +1,8 @@
+{% comment %}
+One direction's filter list, with the user's unsaved changes applied (see _interface_filter_row in interfaces_page.py).
+The diff classes are shown while the .draft-table around it doesn't have .diff-hidden; removed rows and the
+previous sequence are hidden with it.
+{% endcomment %}
 <div class="detail-block">
 
     <div class="objects-interface-table objects-filters-table" data-interface-filter-list="{{ row.direction }}">
@@ -10,26 +15,35 @@
         </div>
 
         {% for interface_row in field.value %}
-        <div class="objects-interface-table-row" data-filter-id="{{ interface_row.id }}"
-            data-filter-name="{{ interface_row.name }}" data-filter-description="{{ interface_row.description }}"
-            data-filter-enabled="{{ interface_row.enabled|yesno:'true,false' }}">
-            <div class="objects-interface-table-cell truncate">{{ interface_row.sequence }}</div>
+        <div class="objects-interface-table-row{% if interface_row.diff_classes %} {{ interface_row.diff_classes }}{% endif %}"
+            data-filter-id="{{ interface_row.id }}">
+            <div class="objects-interface-table-cell truncate">
+                {% if interface_row.is_removed %}
+                {{ interface_row.previous_sequence }}
+                {% elif interface_row.moved %}
+                <span title="Moved from position {{ interface_row.previous_sequence }} to {{ interface_row.sequence }}"><span class="draft-seq-previous">{{ interface_row.previous_sequence }} → </span>{{ interface_row.sequence }}</span>
+                {% else %}
+                {{ interface_row.sequence }}
+                {% endif %}
+            </div>
             <div class="objects-interface-table-cell truncate">{{ interface_row.name }}</div>
             <div class="objects-interface-table-cell truncate">{{ interface_row.description }}</div>
-            <div class="objects-interface-table-cell truncate">
+            <div class="objects-interface-table-cell truncate"{% if interface_row.enable_was %} title="{{ interface_row.enable_was }}"{% endif %}>
                 <button type="button" class="btn-reset center-box filter-enabled-toggle" role="switch"
                     aria-checked="{{ interface_row.enabled|yesno:'true,false' }}"
                     aria-label="{{ interface_row.enabled|yesno:'Enabled,Disabled' }}"
-                    title="{{ interface_row.enabled|yesno:'Enabled,Disabled' }}"
+                    title="{% if interface_row.enable_was %}{{ interface_row.enable_was }}{% else %}{{ interface_row.enabled|yesno:'Enabled,Disabled' }}{% endif %}"
                     data-enabled="{{ interface_row.enabled|yesno:'true,false' }}"
-                    onclick="event.stopPropagation(); toggleInterfaceFilterEnabled('{{ row.direction }}', '{{ interface_row.id }}', this)">
+                    data-toggle-url="{{ interface_row.toggle_url }}"
+                    {% if interface_row.is_removed or not row.can_write %}disabled{% endif %}
+                    onclick="event.stopPropagation(); toggleInterfaceFilterEnabled(this)">
                     <span class="filter-enabled-toggle-check"></span>
                 </button>
             </div>
         </div>
         {% empty %}
         <div class="objects-interface-empty">
-            No interfaces found.
+            No filters found on this interface.
         </div>
         {% endfor %}
     </div>
