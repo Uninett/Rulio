@@ -278,6 +278,10 @@ def get_add_modal_form_content(request, object_type, type):
     if object_type == "addresses" and type == "group":
         modal_submit_handler = None
 
+    search_results = get_tags_search_results(request)
+    submitted_tag_ids = set(request.GET.getlist("tag_ids"))
+    object_tags = [tag for tag in search_results["results"] if str(tag["id"]) in submitted_tag_ids]
+
     context = {
         "modal_object_type": object_type,
         "modal_type": type,
@@ -299,8 +303,8 @@ def get_add_modal_form_content(request, object_type, type):
         "selected_device_ids": [],
         "selected_address_ids": [],
         "selected_service_ids": [],
-        "search_results": get_tags_search_results(request),
-        "object_tags": [],
+        "search_results": search_results,
+        "object_tags": object_tags,
     }
 
     # If object_type is address, service or device, then show all groups

@@ -1,0 +1,16 @@
+{% load static %}
+
+<section class="search-container modal-search-container" data-cancel-icon="{% static 'images/cancel.svg' %}">
+    <input type="text" placeholder="Search tags..." class="search-input search-input-modal" aria-label="Search tags"
+        autocomplete="off" />
+
+    <section class="search-dropdown search-dropdown-modal">
+        {% for item in search_results.results %}
+        <div class="search-result" data-tag-id="{{ item.id }}" data-tag-name="{{ item.name }}"
+            data-tag-color="{{ item.color }}" data-search="{{ item.search_text|default:item.name|lower }}">
+            <div class="search-result-name">{{ item.name }}</div>
+            <div class="search-result-type">{{ item.type }}</div>
+        </div>
+        {% endfor %}
+    </section>
+</section>

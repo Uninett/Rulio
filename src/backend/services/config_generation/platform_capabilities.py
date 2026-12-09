@@ -24,6 +24,8 @@ class PlatformCapabilities:
     # Only these vendors get the direction added to the filter name. Elsewhere the same filter in and out is one
     # filter attached twice, or the vendor already gives each direction its own name.
     direction_in_filter_name: bool = False
+    # False when only the IPv6 filters differ by direction, so IPv4-only filters keep one name for both directions.
+    direction_in_ipv4_filter_name: bool = True
     direction_name_separator: str = "-"
 
     @property
@@ -196,7 +198,6 @@ PLATFORM_CAPABILITIES: dict[str, PlatformCapabilities] = {
         # Both directions become a policy with the same displayName but rules with different directions.
         direction_in_filter_name=True,
     ),
-    # The filter name is the iptables chain, e.g. INPUT or a custom chain.
     "ipset": PlatformCapabilities(
         supports_neutral_port=False,
         supports_source_port=True,
@@ -210,7 +211,6 @@ PLATFORM_CAPABILITIES: dict[str, PlatformCapabilities] = {
         supports_direction=False,
         direction_tokens=None,
     ),
-    # The filter name is the iptables chain, e.g. INPUT or a custom chain.
     "iptables": PlatformCapabilities(
         supports_neutral_port=False,
         supports_source_port=True,
@@ -239,7 +239,8 @@ PLATFORM_CAPABILITIES: dict[str, PlatformCapabilities] = {
         supports_direction=True,
         direction_tokens={"in": "ingress", "out": "egress"},
     ),
-    # The direction changes how IPv6 filters match the protocol after the IPv6 header.
+    # The direction changes how IPv6 filters match the protocol after the IPv6 header. IPv4 filters are the same in
+    # both directions.
     "juniperevo": PlatformCapabilities(
         supports_neutral_port=True,
         supports_source_port=True,
@@ -253,6 +254,7 @@ PLATFORM_CAPABILITIES: dict[str, PlatformCapabilities] = {
         supports_direction=True,
         direction_tokens={"in": "ingress", "out": "egress"},
         direction_in_filter_name=True,
+        direction_in_ipv4_filter_name=False,
     ),
     # The direction sets match-direction in the service-set rule, which is named after the filter.
     "msmpc": PlatformCapabilities(
@@ -269,7 +271,6 @@ PLATFORM_CAPABILITIES: dict[str, PlatformCapabilities] = {
         direction_tokens={"in": "ingress", "out": "egress"},
         direction_in_filter_name=True,
     ),
-    # Aerleon requires the header to start with "from-zone".
     "srx": PlatformCapabilities(
         supports_neutral_port=False,
         supports_source_port=True,
@@ -428,7 +429,6 @@ PLATFORM_CAPABILITIES: dict[str, PlatformCapabilities] = {
         supports_direction=True,
         direction_tokens={"in": "in", "out": "out"},
     ),
-    # Aerleon reads the first header word as a zone.
     "proxmox": PlatformCapabilities(
         supports_neutral_port=False,
         supports_source_port=True,
@@ -442,7 +442,6 @@ PLATFORM_CAPABILITIES: dict[str, PlatformCapabilities] = {
         supports_direction=False,
         direction_tokens=None,
     ),
-    # The filter name is the iptables chain, e.g. INPUT or a custom chain.
     "speedway": PlatformCapabilities(
         supports_neutral_port=False,
         supports_source_port=True,

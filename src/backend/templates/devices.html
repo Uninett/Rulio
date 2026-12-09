@@ -7,6 +7,10 @@
 <link rel="stylesheet" href="{% static 'css/pages/objects.css' %}" />
 {% endblock %}
 
+{% block extra_js %}
+<script src="{% static 'js/pages/devices.js' %}"></script>
+{% endblock %}
+
 {% block content %}
 <div id="devices-content">
     {% include "partials/_page_content.html" with title=page_title %}

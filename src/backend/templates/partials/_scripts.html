@@ -1,0 +1,12 @@
+{% load static %}
+{# The files share one global scope. base/events.js comes last, since it registers handlers from the components. Page JS is added per template via {% block extra_js %}. #}
+<script src="{% static 'js/base/csrf.js' %}"></script>
+<script src="{% static 'js/components/modal.js' %}"></script>
+<script src="{% static 'js/components/toggle-buttons.js' %}"></script>
+<script src="{% static 'js/components/user-menu.js' %}"></script>
+<script src="{% static 'js/components/expandable-rows.js' %}"></script>
+<script src="{% static 'js/components/draft-actions.js' %}"></script>
+<script src="{% static 'js/components/membership-selectors.js' %}"></script>
+<script src="{% static 'js/components/rule-selector.js' %}"></script>
+<script src="{% static 'js/components/tags.js' %}"></script>
+<script src="{% static 'js/base/events.js' %}"></script>
