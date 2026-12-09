@@ -6,7 +6,7 @@ from django.db import IntegrityError, transaction
 
 from backend.objects.filters.filter import Filter
 from backend.objects.filters.rule import Rule
-from backend.objects.filters.versionControl import VersionControl
+from backend.objects.filters.version_control import VersionControl
 from backend.services.helper_user_tenant import get_tenant_by_id, require_write_tenant
 from backend.services.update import update_rule_sequence
 from backend.utils.logger import set_up_logger

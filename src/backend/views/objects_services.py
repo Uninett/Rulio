@@ -1,4 +1,6 @@
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
+from django.db import IntegrityError
 from django.http import HttpResponse
 from django.shortcuts import render
 from django.urls import reverse
@@ -240,7 +242,7 @@ def post_service_view(request):
                 input_name="service_ids",
             )
 
-    except Exception as e:
+    except (ValueError, PermissionDenied, IntegrityError, Tag.DoesNotExist) as e:
         return render(
             request,
             "partials/modals/_modal_form.html",

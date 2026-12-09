@@ -1,5 +1,7 @@
 import pytest
-from django.test import Client
+from django.test import Client, RequestFactory
+
+from backend.views import objects_services
 
 PUBLIC_PAGES = [
     {
@@ -8,6 +10,34 @@ PUBLIC_PAGES = [
         "template_name": "login.html",
     },
 ]
+
+
+def test_service_form_reports_validation_errors(monkeypatch, superuser):
+    request = RequestFactory().post("/services/create/", {"name": "invalid"})
+    request.session = {"current_tenant_id": 1}
+    request.user = superuser
+
+    def invalid_service(**kwargs):
+        raise ValueError("Invalid service")
+
+    monkeypatch.setattr(objects_services, "create_service", invalid_service)
+    response = objects_services.post_service_view(request)
+    assert response.status_code == 400
+    assert b"Invalid service" in response.content
+
+
+def test_service_form_does_not_hide_unexpected_errors(monkeypatch, superuser):
+    request = RequestFactory().post("/services/create/", {"name": "example"})
+    request.session = {"current_tenant_id": 1}
+    request.user = superuser
+
+    def unexpected_error(**kwargs):
+        raise RuntimeError("Unexpected failure")
+
+    monkeypatch.setattr(objects_services, "create_service", unexpected_error)
+    with pytest.raises(RuntimeError, match="Unexpected failure"):
+        objects_services.post_service_view(request)
+
 
 PROTECTED_FULL_PAGES = [
     {

@@ -1,4 +1,6 @@
 import pytest
+from django.http import Http404
+from django.test import RequestFactory
 from django.urls import reverse
 
 from backend.objects.filters.rule import Rule
@@ -17,6 +19,7 @@ from backend.services.rule_draft import (
     stage_rule_order,
     stage_rule_update,
 )
+from backend.views import rule_page
 
 
 def rule_fields(name):
@@ -59,6 +62,32 @@ def rules_page_filter(authenticated_user_and_tenant_id):
 def rules_page_url(rules_page_filter):
     _user, _tenant_id, filter_obj, _rules = rules_page_filter
     return reverse("rules-page", kwargs={"filter_id": filter_obj.id})
+
+
+def test_rules_view_reports_missing_filter(monkeypatch):
+    request = RequestFactory().get("/")
+    request.session = {"current_tenant_id": 1}
+    request.user = object()
+
+    def missing_filter(*args):
+        raise rule_page.ObjectDoesNotExist("Filter not found.")
+
+    monkeypatch.setattr(rule_page, "load_baseline_rules", missing_filter)
+    with pytest.raises(Http404, match="Filter not found"):
+        rule_page.get_rules_view(request, 1)
+
+
+def test_rules_view_does_not_hide_unexpected_errors(monkeypatch):
+    request = RequestFactory().get("/")
+    request.session = {"current_tenant_id": 1}
+    request.user = object()
+
+    def unexpected_error(*args):
+        raise RuntimeError("Unexpected failure")
+
+    monkeypatch.setattr(rule_page, "load_baseline_rules", unexpected_error)
+    with pytest.raises(RuntimeError, match="Unexpected failure"):
+        rule_page.get_rules_view(request, 1)
 
 
 def test_rules_page_shows_seq_and_enabled_columns(authenticated_client, rules_page_url):

@@ -236,8 +236,6 @@ def test_deleting_a_dragged_draft_rule_leaves_no_pending_order(draft_args, rules
     assert not Draft.objects.filter(user=draft_args["actor"]).exists()
 
 
-
-
 def test_creating_a_rule_in_another_tenants_filter_is_rejected(superuser, rules_filter):
     _filter_obj, _rules = rules_filter
     other_tenant = Tenant.objects.create(tenant_name="Other draft tenant")

@@ -204,7 +204,9 @@ def stage_interface_filter_selection(
 
     # Saved links may remain, but new links must use the device owner's or a global filter.
     added_ids = {filter_id_from_key(key) for key in keys if key not in baseline_by_key}
-    found = Filter.objects.filter(id__in=added_ids, tenant_id__in=[interface.device.tenant_id, GLOBAL_TENANT_ID]).count()
+    found = Filter.objects.filter(
+        id__in=added_ids, tenant_id__in=[interface.device.tenant_id, GLOBAL_TENANT_ID]
+    ).count()
     if found != len(added_ids):
         raise DraftError("Invalid filter selection. Refresh the page and try again.")
 

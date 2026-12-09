@@ -327,9 +327,9 @@ def get_interface_filter_selector_modal(request, selector_type: str):
             "description": filter_obj.description,
             "enabled": filter_obj.enable,
         }
-        for filter_obj in Filter.objects.filter(
-            tenant_id__in=[interface.device.tenant_id, GLOBAL_TENANT_ID]
-        ).order_by("name")
+        for filter_obj in Filter.objects.filter(tenant_id__in=[interface.device.tenant_id, GLOBAL_TENANT_ID]).order_by(
+            "name"
+        )
         if str(filter_obj.id) not in selected_ids
     ]
 

@@ -100,9 +100,7 @@ def test_superuser_can_access_and_edit_global_device_in_another_tenant(superuser
 def test_superuser_can_create_and_delete_interfaces_on_another_tenants_device(superuser, visibility):
     tenant, admin, device, interface, _, _ = visibility
     with pytest.raises(ValueError):
-        create_interface(
-            actor=admin, tenant_id=tenant.id, name="denied", description="", device_id=device.id, type=""
-        )
+        create_interface(actor=admin, tenant_id=tenant.id, name="denied", description="", device_id=device.id, type="")
     with pytest.raises(ValueError):
         delete_interface(admin, tenant.id, interface.id)
     with pytest.raises(ValueError):
