@@ -11,6 +11,7 @@ from backend.objects.filters.filter import Filter
 from backend.objects.filters.rule import Rule
 from backend.objects.tenant_objects.device import Device
 from backend.objects.tenant_objects.device_group import DeviceGroup
+from backend.objects.tenant_objects.filter_interface import FilterInterface
 from backend.objects.tenant_objects.interface import Interface
 from backend.objects.tenant_objects.tenant import Tenant
 from backend.services.get import get_object_by_type_and_id
@@ -182,6 +183,14 @@ def delete_device_group(actor: User, tenant_id: int, device_group_id: int) -> No
     return {"status": "success", "device_group": {"id": device_group_id}}
 
 
+def _renumber_interface_direction(interface_direction_id: int) -> None:
+    links = FilterInterface.objects.filter(interface_direction_id=interface_direction_id).order_by(
+        "policy_sequence", "id"
+    )
+    for sequence, link_id in enumerate(links.values_list("id", flat=True), start=1):
+        FilterInterface.objects.filter(id=link_id).exclude(policy_sequence=sequence).update(policy_sequence=sequence)
+
+
 @transaction.atomic
 def delete_filter(actor: User, tenant_id: int, filter_id: int) -> None:
     require_write_tenant(actor, tenant_id)
@@ -190,6 +199,13 @@ def delete_filter(actor: User, tenant_id: int, filter_id: int) -> None:
     except Filter.DoesNotExist:
         raise ValueError(f"Filter with id={filter_id} does not exist in tenant={tenant_id}.")
 
+    # Deleting the filter also deletes its interface links, so the links left in each affected interface direction
+    # are numbered 1..n again, keeping their order, instead of leaving gaps.
+    affected_direction_ids = set(
+        FilterInterface.objects.filter(filter=filter_obj).values_list("interface_direction_id", flat=True)
+    )
     filter_obj.delete()
+    for interface_direction_id in affected_direction_ids:
+        _renumber_interface_direction(interface_direction_id)
     logger.info(f"Deleted filter id={filter_id} from tenant={tenant_id}.")
     return {"status": "success", "filter": {"id": filter_id}}

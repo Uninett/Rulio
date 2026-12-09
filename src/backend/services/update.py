@@ -327,11 +327,14 @@ def update_filter_interface_sequence(*, actor, tenant_id, filter_interface, new_
     if filter_interface.filter_id is None:
         raise ValueError("FilterInterface must be linked to a filter before updating its sequence.")
 
+    # The link belongs to the interface, so the user needs write access to the interface's device tenant.
+    # The filter only has to be usable there: the tenant's own or a global one.
     filter_interface = (
         FilterInterface.objects.select_related("filter", "interface_direction__interface__device")
         .filter(
             id=filter_interface.id,
-            filter__tenant_id__in=_editable_tenant_ids(actor, tenant_id),
+            interface_direction__interface__device__tenant_id__in=_editable_tenant_ids(actor, tenant_id),
+            filter__tenant_id__in=[tenant_id, GLOBAL_TENANT_ID],
         )
         .first()
     )
@@ -430,7 +433,8 @@ def update_filter_interface(
         FilterInterface.objects.select_related("filter", "interface_direction__interface__device")
         .filter(
             id=filter_interface_id,
-            filter__tenant_id__in=_editable_tenant_ids(actor, tenant_id),
+            interface_direction__interface__device__tenant_id__in=_editable_tenant_ids(actor, tenant_id),
+            filter__tenant_id__in=[tenant_id, GLOBAL_TENANT_ID],
         )
         .first()
     )

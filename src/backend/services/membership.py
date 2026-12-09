@@ -21,6 +21,7 @@ from backend.objects.tenant_objects.device_group import DeviceGroup
 from backend.objects.tenant_objects.device_group_member import DeviceGroupMember
 from backend.objects.tenant_objects.interface import Interface
 from backend.objects.tenant_objects.interface_direction import InterfaceDirection
+from backend.services.delete import _renumber_interface_direction
 from backend.services.helper_user_tenant import is_superadmin, require_write_tenant
 from backend.services.update import update_filter_interface_sequence
 from backend.utils.logger import set_up_logger
@@ -619,7 +620,11 @@ def add_filter_to_interface(
     if interface is None:
         raise PermissionDenied(f"Interface with ID {interface_id} does not belong to tenant {tenant_id}.")
 
-    interface_direction = InterfaceDirection.objects.get(interface=interface, direction=direction)
+    if direction not in ("in", "out"):
+        raise ValueError(f"Invalid direction: {direction}. Must be 'in' or 'out'.")
+
+    # Interfaces get both directions when created; get_or_create also covers one made without them.
+    interface_direction, _ = InterfaceDirection.objects.get_or_create(interface=interface, direction=direction)
     filter_interface, created = interface.filterinterface_set.get_or_create(
         interface_direction=interface_direction,
         filter=filter_obj,
@@ -697,19 +702,13 @@ def remove_filters_from_interface(
                 direction,
             )
         else:
-            update_filter_interface_sequence(
-                actor=actor,
-                tenant_id=tenant_id,
-                filter_interface=None,
-                new_sequence=None,
+            _renumber_interface_direction(interface_direction.id)
+            logger.info(
+                "Removed Filter %s from Interface %s in direction %s.",
+                filter_obj.id,
+                interface.id,
+                direction,
             )
-
-    logger.info(
-        "Removed Filter %s from Interface %s in direction %s.",
-        filter_obj.id,
-        interface.id,
-        direction,
-    )
 
 
 @transaction.atomic
