@@ -1011,21 +1011,22 @@ class Policy:
         """Build one filter per address family the vendor needs, each with a target from the vendor's template."""
         capabilities = get_platform_capabilities(self.vendor)
         direction_token = self._resolve_direction_token()
-        filter_name = self._direction_suffixed_name()
         families = _find_ip_address_families({"terms": terms}, self.networks["networks"])
         if any(_matches_both_address_families(term) for term in terms):
             families |= {4, 6}
 
+        ipv4_name = self._direction_suffixed_name(is_ipv4_only=True)
+        name = self._direction_suffixed_name(is_ipv4_only=False)
         if 6 not in families or not capabilities.supports_ipv6:
-            family_filters = [(capabilities.ipv4_keyword, filter_name)]
+            family_filters = [(capabilities.ipv4_keyword, ipv4_name)]
         elif 4 not in families:
-            family_filters = [(capabilities.ipv6_keyword, filter_name)]
+            family_filters = [(capabilities.ipv6_keyword, name)]
         elif capabilities.ipv6_mode == "mixed":
-            family_filters = [("mixed", filter_name)]
+            family_filters = [("mixed", name)]
         else:
             family_filters = [
-                (capabilities.ipv4_keyword, filter_name),
-                (capabilities.ipv6_keyword, f"{filter_name}{capabilities.ipv6_filter_suffix}"),
+                (capabilities.ipv4_keyword, ipv4_name),
+                (capabilities.ipv6_keyword, f"{name}{capabilities.ipv6_filter_suffix}"),
             ]
 
         return [
@@ -1060,15 +1061,21 @@ class Policy:
             return None
         return resolve_platform_direction(self.vendor, direction)
 
-    def _direction_suffixed_name(self) -> str:
+    def _direction_suffixed_name(self, *, is_ipv4_only: bool) -> str:
         """
         Return the filter name for the header, with the direction added (e.g. "web_in") for vendors where the in and
         out filters get the same name but different content (see direction_in_filter_name).
+
+        is_ipv4_only is True for a filter with only IPv4 terms. Some vendors only change IPv6 filters by direction
+        (see direction_in_ipv4_filter_name), so their IPv4-only filters keep the plain name.
 
         Elsewhere the name is left as is: the same filter in and out is then one filter attached twice.
         """
         capabilities = get_platform_capabilities(self.vendor)
         if self.direction is None or not capabilities.direction_in_filter_name:
+            return self.name
+
+        if is_ipv4_only and not capabilities.direction_in_ipv4_filter_name:
             return self.name
 
         # A name such as "web_in" already says its direction, so it is not made "web_in_in" or "web_in_out".

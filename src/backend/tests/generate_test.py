@@ -1341,8 +1341,8 @@ class TestInterfaceDirection:
             ("k8s", "out", "unit-policy EGRESS"),
             ("juniper", "in", "unit-policy inet ingress"),
             ("juniper", "out", "unit-policy inet egress"),
-            ("juniperevo", "in", "unit-policy-in inet ingress"),
-            ("juniperevo", "out", "unit-policy-out inet egress"),
+            ("juniperevo", "in", "unit-policy inet ingress"),
+            ("juniperevo", "out", "unit-policy inet egress"),
             ("srxlo", "in", "unit-policy inet ingress"),
             ("srxlo", "out", "unit-policy inet egress"),
             ("msmpc", "in", "unit-policy-in ingress"),
@@ -1490,8 +1490,6 @@ class TestDirectionNameSuffix:
         [
             ("gcp_hf", "in", "unit-policy-in INGRESS"),
             ("gcp_hf", "out", "unit-policy-out EGRESS"),
-            ("juniperevo", "in", "unit-policy-in inet ingress"),
-            ("juniperevo", "out", "unit-policy-out inet egress"),
             ("msmpc", "in", "unit-policy-in ingress"),
             ("msmpc", "out", "unit-policy-out egress"),
         ],
@@ -1516,6 +1514,28 @@ class TestDirectionNameSuffix:
     @pytest.mark.parametrize("vendor", SEMANTIC_NAME_VENDORS)
     def test_vendors_with_semantic_first_word_get_no_suffix(self, vendor):
         assert _header_targets(_suffix_policy(vendor, "in")) == _header_targets(_suffix_policy(vendor, None))
+
+    @pytest.mark.parametrize("direction", ["in", "out"])
+    @pytest.mark.parametrize(
+        ("address", "family_keyword"),
+        [(_ipv6_address(), "inet6"), (_dual_stack_address(), "mixed")],
+    )
+    def test_juniperevo_filters_with_ipv6_get_suffix(self, address, family_keyword, direction):
+        # Juniper EVO renders IPv6 terms differently per direction, so the in and out filters need different names.
+        policy = _address_policy(address, "juniperevo", name="unit-policy", direction=direction)
+        direction_word = "ingress" if direction == "in" else "egress"
+
+        assert _header_targets(policy) == [{"juniperevo": f"unit-policy-{direction} {family_keyword} {direction_word}"}]
+        result = generate_config(policy)
+        assert result.success, [error.message for error in result.errors]
+
+    def test_juniperevo_ipv4_filter_keeps_one_name_for_both_directions(self):
+        # IPv4 terms render the same in both directions, so the filter is one filter attached twice.
+        def name(direction):
+            return _header_targets(_suffix_policy("juniperevo", direction))[0]["juniperevo"].split()[0]
+
+        assert name("in") == name("out") == "unit-policy"
+        assert generate_config(_suffix_policy("juniperevo", "out")).success
 
     def test_direction_vendor_with_same_content_gets_no_suffix(self):
         # Juniper renders the same filter for both directions, so it is one filter attached twice.
@@ -1552,7 +1572,7 @@ class TestDirectionNameSuffix:
                 (vendor, "100")
                 for vendor in ["cisco", "arista", "brocade", "cisconx", "ciscoxr", "nokiasrl", "openconfig", "ciscoasa"]
             ],
-            ("juniperevo", "100-in inet ingress"),
+            ("juniperevo", "100 inet ingress"),
             ("msmpc", "100-in ingress"),
         ],
     )
