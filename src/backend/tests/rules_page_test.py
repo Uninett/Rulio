@@ -37,9 +37,7 @@ def rule_fields(name):
     }
 
 
-@pytest.fixture
-def rules_page_filter(authenticated_user_and_tenant_id):
-    user, tenant_id = authenticated_user_and_tenant_id
+def make_rules_page_filter(user, tenant_id):
     filter_obj = create_filter(actor=user, tenant_id=tenant_id, name="Rules page filter", description="")
     rules = [
         create_rule(
@@ -59,9 +57,24 @@ def rules_page_filter(authenticated_user_and_tenant_id):
 
 
 @pytest.fixture
+def rules_page_filter(authenticated_user_and_tenant_id):
+    return make_rules_page_filter(*authenticated_user_and_tenant_id)
+
+
+# The same filter, but made by test_superuser in the global tenant.
+@pytest.fixture
+def global_rules_page_filter(global_authenticated_user_and_tenant_id):
+    return make_rules_page_filter(*global_authenticated_user_and_tenant_id)
+
+
+def rules_url(filter_obj):
+    return reverse("rules-page", kwargs={"filter_id": filter_obj.id})
+
+
+@pytest.fixture
 def rules_page_url(rules_page_filter):
     _user, _tenant_id, filter_obj, _rules = rules_page_filter
-    return reverse("rules-page", kwargs={"filter_id": filter_obj.id})
+    return rules_url(filter_obj)
 
 
 def test_rules_view_reports_missing_filter(monkeypatch):
@@ -205,8 +218,8 @@ def test_adding_a_rule_with_a_taken_name_shows_an_error(authenticated_client, ru
     assert b"A rule with this name already exists in this filter." in response.content
 
 
-def test_draft_from_one_tenant_is_not_shown_in_another(authenticated_client, rules_page_filter, rules_page_url):
-    user, tenant_id, filter_obj, (rule_a, _rule_b) = rules_page_filter
+def test_draft_from_one_tenant_is_not_shown_in_another(global_authenticated_client, global_rules_page_filter):
+    user, tenant_id, filter_obj, (rule_a, _rule_b) = global_rules_page_filter
     stage_rule_update(
         actor=user,
         tenant_id=tenant_id,
@@ -215,19 +228,18 @@ def test_draft_from_one_tenant_is_not_shown_in_another(authenticated_client, rul
         fields={**rule_fields("page-rule-a"), "action": "deny"},
     )
     other_tenant = Tenant.objects.create(tenant_name="Second rules page tenant")
-    assert authenticated_client.get(f"/api/set_tenant?tenant_id={other_tenant.id}").status_code == 200
+    assert global_authenticated_client.get(f"/api/set_tenant?tenant_id={other_tenant.id}").status_code == 200
 
-    page = authenticated_client.get(rules_page_url).content
+    page = global_authenticated_client.get(rules_url(filter_obj)).content
 
     # The filter belongs to the global tenant, so its rules are visible from the other tenant too.
     assert b"page-rule-a" in page
     assert b"row-diff-changed" not in page
 
 
-def test_adding_a_rule_to_another_tenants_filter_shows_an_error(authenticated_client, rules_page_filter):
-    user, _tenant_id, _filter_obj, _rules = rules_page_filter
+def test_adding_a_rule_to_another_tenants_filter_shows_an_error(authenticated_client, superuser, rules_page_filter):
     other_tenant = Tenant.objects.create(tenant_name="Other rules page tenant")
-    other_filter = create_filter(actor=user, tenant_id=other_tenant.id, name="Other tenant filter", description="")
+    other_filter = create_filter(actor=superuser, tenant_id=other_tenant.id, name="Other tenant filter", description="")
 
     response = post_rule(authenticated_client, other_filter, "page-rule-new")
 

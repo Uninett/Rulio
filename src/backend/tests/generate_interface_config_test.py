@@ -2,7 +2,6 @@ import zipfile
 from io import BytesIO
 
 import pytest
-from django.contrib.auth import get_user_model
 
 from backend.services.attribute_objects.create_attribute_objects import create_service
 from backend.services.config_generation.generate_interface_config import (
@@ -349,9 +348,9 @@ class TestGenerateInterfaceConfigResults:
         self,
         request_with_session,
         create_testing_tenant,
+        test_tenant_member,
     ):
-        User = get_user_model()
-        normal_user = User.objects.create_user(username="normal-user", password="change-me")
+        normal_user = test_tenant_member
 
         _, interface = self._create_basic_interface(request_with_session, name="if-tenant-check")
 
@@ -373,9 +372,7 @@ class TestGenerateInterfaceConfigResults:
         assert result.inbound.errors == [expected_error]
         assert result.outbound.errors == [expected_error]
 
-    def test_generate_interface_config_allows_superuser_cross_tenant(self, create_testing_tenant):
-        User = get_user_model()
-        superuser = User.objects.create_superuser(username="root", password="change-me")
+    def test_generate_interface_config_allows_superuser_cross_tenant(self, create_testing_tenant, superuser):
 
         device = create_device(
             actor=superuser,

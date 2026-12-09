@@ -1,5 +1,4 @@
 import pytest
-from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
 from django.test import Client
 from django.urls import reverse
@@ -36,10 +35,9 @@ pytestmark = pytest.mark.django_db
 
 
 @pytest.fixture
-def visibility(superuser, create_testing_tenant):
-    tenant = Tenant.objects.create(tenant_name="Device visibility tenant")
-    admin = get_user_model().objects.create_user(username="device-visibility-admin")
-    TenantUserMember.objects.create(user=admin, tenant=tenant, role=TenantUserMember.TenantRole.ADMIN)
+def visibility(superuser, test_tenant_admin, create_testing_tenant):
+    tenant = create_testing_tenant
+    admin = test_tenant_admin
     global_device = create_device(
         actor=superuser, tenant_id=GLOBAL_TENANT_ID, name="global-visibility-device", platform="juniper", description=""
     )

@@ -1,14 +1,11 @@
 import re
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.test import Client
 from django.urls import reverse
 
 from backend.objects.draft import Draft
 from backend.objects.tenant_objects.filter_interface import FilterInterface
-from backend.objects.tenant_objects.tenant import Tenant
-from backend.objects.tenant_objects.tenant_user_member import TenantUserMember
 from backend.services.filter_objects.create_filter_objects import create_filter
 from backend.services.interface_filter_draft import (
     INTERFACE_FILTER_DRAFT_SCOPES,
@@ -21,21 +18,21 @@ from backend.services.tenant_objects.create_tenant_objects import create_device,
 
 # A tenant with an interface whose "in" direction has filters a (enabled) and b (disabled); c is not linked.
 @pytest.fixture
-def interface_page(db, create_testing_tenant, superuser):
-    tenant = Tenant.objects.create(tenant_name="Interface page tenant")
+def interface_page(db, create_testing_tenant, test_tenant_admin):
+    tenant = create_testing_tenant
     device = create_device(
-        actor=superuser, tenant_id=tenant.id, name="iface-page-device", platform="juniper", description=""
+        actor=test_tenant_admin, tenant_id=tenant.id, name="iface-page-device", platform="juniper", description=""
     )
     interface = create_interface(
-        actor=superuser, tenant_id=tenant.id, name="ge-0/0/1", description="", device_id=device.id, type=""
+        actor=test_tenant_admin, tenant_id=tenant.id, name="ge-0/0/1", description="", device_id=device.id, type=""
     )
     filters = [
-        create_filter(actor=superuser, tenant_id=tenant.id, name=name, description="")
+        create_filter(actor=test_tenant_admin, tenant_id=tenant.id, name=name, description="")
         for name in ("page-filter-a", "page-filter-b", "page-filter-c")
     ]
     for sequence, (filter_obj, enable) in enumerate([(filters[0], True), (filters[1], False)], start=1):
         add_filter_to_interface(
-            actor=superuser,
+            actor=test_tenant_admin,
             tenant_id=tenant.id,
             filter_id=filter_obj.id,
             interface_id=interface.id,
@@ -54,14 +51,14 @@ def logged_in_client(user, tenant):
 
 
 @pytest.fixture
-def page_client(superuser, interface_page):
+def page_client(test_tenant_admin, interface_page):
     tenant, _interface, _filters = interface_page
-    return logged_in_client(superuser, tenant)
+    return logged_in_client(test_tenant_admin, tenant)
 
 
-def draft_args(superuser, interface_page):
+def draft_args(actor, interface_page):
     tenant, interface, _filters = interface_page
-    return {"actor": superuser, "tenant_id": tenant.id, "interface_id": interface.id}
+    return {"actor": actor, "tenant_id": tenant.id, "interface_id": interface.id}
 
 
 def stage_url(interface, direction="in"):
@@ -129,10 +126,10 @@ def test_staging_a_selection_shows_it_without_saving(page_client, interface_page
     assert "row-diff" not in filter_row(html, filter_a)
 
 
-def test_a_removed_filter_is_shown_read_only_and_not_counted(page_client, superuser, interface_page):
+def test_a_removed_filter_is_shown_read_only_and_not_counted(page_client, test_tenant_admin, interface_page):
     _tenant, interface, (filter_a, filter_b, _filter_c) = interface_page
     stage_interface_filter_selection(
-        **draft_args(superuser, interface_page), direction="in", selection=[(filter_a.id, True)], moved_ids=[]
+        **draft_args(test_tenant_admin, interface_page), direction="in", selection=[(filter_a.id, True)], moved_ids=[]
     )
 
     html = page_html(page_client, interface)
@@ -177,10 +174,10 @@ def test_an_invalid_selection_returns_the_message(page_client, interface_page):
     assert b"Invalid filter selection." in response.content
 
 
-def test_saving_writes_the_draft(page_client, superuser, interface_page):
+def test_saving_writes_the_draft(page_client, test_tenant_admin, interface_page):
     _tenant, interface, (filter_a, _filter_b, filter_c) = interface_page
     stage_interface_filter_selection(
-        **draft_args(superuser, interface_page),
+        **draft_args(test_tenant_admin, interface_page),
         direction="in",
         selection=[(filter_c.id, True), (filter_a.id, False)],
         moved_ids=[],
@@ -193,10 +190,10 @@ def test_saving_writes_the_draft(page_client, superuser, interface_page):
     assert not has_interface_draft()
 
 
-def test_discarding_removes_the_draft(page_client, superuser, interface_page):
+def test_discarding_removes_the_draft(page_client, test_tenant_admin, interface_page):
     _tenant, interface, (filter_a, _filter_b, _filter_c) = interface_page
     stage_interface_filter_enable_toggle(
-        **draft_args(superuser, interface_page), direction="in", key=f"filter-{filter_a.id}"
+        **draft_args(test_tenant_admin, interface_page), direction="in", key=f"filter-{filter_a.id}"
     )
 
     response = page_client.post(reverse("discard-interface-filter-draft-view", kwargs={"interface_id": interface.id}))
@@ -205,10 +202,9 @@ def test_discarding_removes_the_draft(page_client, superuser, interface_page):
     assert not has_interface_draft()
 
 
-def test_a_user_without_write_access_is_refused(interface_page):
+def test_a_user_without_write_access_is_refused(interface_page, test_tenant_member):
     tenant, interface, (filter_a, _filter_b, _filter_c) = interface_page
-    member = get_user_model().objects.create_user(username="iface-page-member", password="x")
-    TenantUserMember.objects.create(user=member, tenant=tenant, role=TenantUserMember.TenantRole.MEMBER)
+    member = test_tenant_member
     member_client = logged_in_client(member, tenant)
 
     toggle_response = member_client.post(toggle_url(interface, filter_a))
@@ -281,7 +277,7 @@ def test_the_page_has_one_set_of_draft_buttons(page_client, interface_page):
     assert html.count("draft-save-btn") == 1
 
 
-def test_page_buttons_follow_the_draft(page_client, superuser, interface_page):
+def test_page_buttons_follow_the_draft(page_client, test_tenant_admin, interface_page):
     _tenant, interface, (filter_a, _filter_b, _filter_c) = interface_page
 
     html = page_html(page_client, interface)
@@ -295,7 +291,7 @@ def test_page_buttons_follow_the_draft(page_client, superuser, interface_page):
     assert re.search(r'class="btn btn-save draft-save-btn"\s+disabled', html)
 
     stage_interface_filter_enable_toggle(
-        **draft_args(superuser, interface_page), direction="in", key=f"filter-{filter_a.id}"
+        **draft_args(test_tenant_admin, interface_page), direction="in", key=f"filter-{filter_a.id}"
     )
 
     html = page_html(page_client, interface)
@@ -314,10 +310,10 @@ def test_page_content_refresh_returns_the_content_partial(page_client, interface
     assert "<html" not in content
 
 
-def test_selector_modal_shows_the_draft(page_client, superuser, interface_page):
+def test_selector_modal_shows_the_draft(page_client, test_tenant_admin, interface_page):
     _tenant, interface, (filter_a, filter_b, filter_c) = interface_page
     stage_interface_filter_selection(
-        **draft_args(superuser, interface_page),
+        **draft_args(test_tenant_admin, interface_page),
         direction="in",
         selection=[(filter_c.id, False), (filter_a.id, True)],
         moved_ids=[filter_c.id],

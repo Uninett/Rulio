@@ -12,10 +12,10 @@ PUBLIC_PAGES = [
 ]
 
 
-def test_service_form_reports_validation_errors(monkeypatch, superuser):
+def test_service_form_reports_validation_errors(monkeypatch, test_tenant_admin, create_testing_tenant):
     request = RequestFactory().post("/services/create/", {"name": "invalid"})
-    request.session = {"current_tenant_id": 1}
-    request.user = superuser
+    request.session = {"current_tenant_id": create_testing_tenant.id}
+    request.user = test_tenant_admin
 
     def invalid_service(**kwargs):
         raise ValueError("Invalid service")
@@ -26,10 +26,10 @@ def test_service_form_reports_validation_errors(monkeypatch, superuser):
     assert b"Invalid service" in response.content
 
 
-def test_service_form_does_not_hide_unexpected_errors(monkeypatch, superuser):
+def test_service_form_does_not_hide_unexpected_errors(monkeypatch, test_tenant_admin, create_testing_tenant):
     request = RequestFactory().post("/services/create/", {"name": "example"})
-    request.session = {"current_tenant_id": 1}
-    request.user = superuser
+    request.session = {"current_tenant_id": create_testing_tenant.id}
+    request.user = test_tenant_admin
 
     def unexpected_error(**kwargs):
         raise RuntimeError("Unexpected failure")
@@ -69,6 +69,8 @@ PROTECTED_FULL_PAGES = [
         "url": "/management/",
         "expected_text": b"management",
         "template_name": "management.html",
+        # Only superusers may open the management page.
+        "superuser": True,
     },
 ]
 
@@ -195,8 +197,9 @@ def test_protected_pages_require_login(url):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("page", PROTECTED_FULL_PAGES)
-def test_authenticated_full_frontend_pages_load(authenticated_client_with_tenant, page):
-    response = authenticated_client_with_tenant.get(page["url"], follow=True)
+def test_authenticated_full_frontend_pages_load(authenticated_client_with_tenant, global_authenticated_client, page):
+    client = global_authenticated_client if page.get("superuser") else authenticated_client_with_tenant
+    response = client.get(page["url"], follow=True)
 
     _assert_basic_full_page_health(response, page["expected_text"])
     _assert_template_used(response, page["template_name"])
@@ -204,8 +207,8 @@ def test_authenticated_full_frontend_pages_load(authenticated_client_with_tenant
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("page", PROTECTED_PARTIAL_PAGES)
-def test_authenticated_partial_frontend_pages_load(authenticated_client_with_tenant, page):
-    response = authenticated_client_with_tenant.get(page["url"], follow=True)
+def test_authenticated_partial_frontend_pages_load(global_authenticated_client, page):
+    response = global_authenticated_client.get(page["url"], follow=True)
 
     _assert_basic_partial_page_health(response, page["expected_text"])
     _assert_template_used(response, page["template_name"])
@@ -221,7 +224,7 @@ def test_object_modal_pages_load(authenticated_client_with_tenant, url):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("url", MANAGEMENT_MODAL_PAGES)
-def test_management_modal_pages_load(authenticated_client_with_tenant, url):
-    response = authenticated_client_with_tenant.get(url, follow=True)
+def test_management_modal_pages_load(global_authenticated_client, url):
+    response = global_authenticated_client.get(url, follow=True)
 
     _assert_basic_modal_health(response)

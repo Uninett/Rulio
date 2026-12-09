@@ -563,17 +563,17 @@ class TestUpdate:
         rule.refresh_from_db()
         assert rule.filter_id != other_filter.id
 
-    def test_superuser_can_attach_filter_to_interface(self, request_with_session, sample_interfaces):
+    def test_superuser_can_attach_filter_to_interface(self, superuser, request_with_session, sample_interfaces):
         interface = sample_interfaces[0]
         filter_obj = create_filter(
-            actor=request_with_session.user,
+            actor=superuser,
             tenant_id=request_with_session.tenant_id,
             name="Superuser_Interface_Filter",
             description="Superuser can attach filters to interfaces",
         )
 
         interface_result, filter_result = add_filter_to_interface(
-            actor=request_with_session.user,
+            actor=superuser,
             tenant_id=request_with_session.tenant_id,
             filter_id=filter_obj.id,
             interface_id=interface.id,

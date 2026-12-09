@@ -25,7 +25,7 @@ class TestPopulateDB:
         ]
 
     @pytest.mark.django_db
-    def test_populate_db_creates_seed_data(self, authenticated_client, request_with_session):
+    def test_populate_db_creates_seed_data(self, global_authenticated_client, global_request_with_session):
         [
             tag_count_before_seeding,
             address_count_before_seeding,
@@ -44,7 +44,7 @@ class TestPopulateDB:
             default_service_group_count,
             default_rule_count,
             default_filter_count,
-        ) = populate_db(actor=request_with_session.user, tenant_id=request_with_session.tenant_id)
+        ) = populate_db(actor=global_request_with_session.user, tenant_id=global_request_with_session.tenant_id)
 
         [
             tag_count_after_seeding,
@@ -90,8 +90,8 @@ class TestPopulateDB:
             assert filter_count_after_seeding >= filter_count_before_seeding
 
     @pytest.mark.django_db
-    def test_populate_db_does_not_create_duplicate_seed_data(self, request_with_session):
-        populate_db(actor=request_with_session.user, tenant_id=request_with_session.tenant_id)
+    def test_populate_db_does_not_create_duplicate_seed_data(self, global_request_with_session):
+        populate_db(actor=global_request_with_session.user, tenant_id=global_request_with_session.tenant_id)
 
         [
             tag_count_after_first_seeding,
@@ -103,7 +103,7 @@ class TestPopulateDB:
             filter_count_after_first_seeding,
         ] = self.seed_counts()
 
-        populate_db(actor=request_with_session.user, tenant_id=request_with_session.tenant_id)
+        populate_db(actor=global_request_with_session.user, tenant_id=global_request_with_session.tenant_id)
 
         [
             tag_count_after_second_seeding,
@@ -124,7 +124,7 @@ class TestPopulateDB:
         assert filter_count_after_second_seeding == filter_count_after_first_seeding
 
     @pytest.mark.django_db
-    def test_populate_db_recreates_missing_seed_data(self, request_with_session):
+    def test_populate_db_recreates_missing_seed_data(self, global_request_with_session):
         (
             default_tag_count,
             default_address_count,
@@ -133,7 +133,7 @@ class TestPopulateDB:
             default_service_group_count,
             default_rule_count,
             default_filter_count,
-        ) = populate_db(actor=request_with_session.user, tenant_id=request_with_session.tenant_id)
+        ) = populate_db(actor=global_request_with_session.user, tenant_id=global_request_with_session.tenant_id)
 
         Tag.objects.filter(tenant_id=GLOBAL_TENANT_ID).delete()
         Address.objects.filter(tenant_id=GLOBAL_TENANT_ID).delete()
@@ -143,7 +143,7 @@ class TestPopulateDB:
         Rule.objects.filter(tenant_id=GLOBAL_TENANT_ID).delete()
         Filter.objects.filter(tenant_id=GLOBAL_TENANT_ID).delete()
 
-        populate_db(actor=request_with_session.user, tenant_id=request_with_session.tenant_id)
+        populate_db(actor=global_request_with_session.user, tenant_id=global_request_with_session.tenant_id)
 
         [
             tag_count_after_reseeding,

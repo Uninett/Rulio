@@ -1,12 +1,10 @@
 import pytest
-from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
 
 from backend.objects.draft import Draft
 from backend.objects.filters.filter import Filter
 from backend.objects.tenant_objects.filter_interface import FilterInterface
 from backend.objects.tenant_objects.tenant import Tenant
-from backend.objects.tenant_objects.tenant_user_member import TenantUserMember
 from backend.services import interface_filter_draft
 from backend.services.draft import DraftError
 from backend.services.filter_draft import (
@@ -34,7 +32,7 @@ from constants import GLOBAL_TENANT_ID
 
 @pytest.fixture
 def interface_tenant(db, create_testing_tenant):
-    return Tenant.objects.create(tenant_name="Interface draft tenant")
+    return create_testing_tenant
 
 
 def make_interface(actor, tenant_id, name="iface-draft-device"):
@@ -45,20 +43,22 @@ def make_interface(actor, tenant_id, name="iface-draft-device"):
 
 
 @pytest.fixture
-def interface(superuser, interface_tenant):
-    return make_interface(superuser, interface_tenant.id)
+def interface(test_tenant_admin, interface_tenant):
+    return make_interface(test_tenant_admin, interface_tenant.id)
 
 
 # Filters a and b are linked "in" (a enabled at 1, b disabled at 2); c is not linked.
 @pytest.fixture
-def filters(superuser, interface_tenant, interface):
+def filters(test_tenant_admin, interface_tenant, interface):
     created = [
-        create_filter(actor=superuser, tenant_id=interface_tenant.id, name=name, description=f"{name} description")
+        create_filter(
+            actor=test_tenant_admin, tenant_id=interface_tenant.id, name=name, description=f"{name} description"
+        )
         for name in ("iface-filter-a", "iface-filter-b", "iface-filter-c")
     ]
     for sequence, (filter_obj, enable) in enumerate([(created[0], True), (created[1], False)], start=1):
         add_filter_to_interface(
-            actor=superuser,
+            actor=test_tenant_admin,
             tenant_id=interface_tenant.id,
             filter_id=filter_obj.id,
             interface_id=interface.id,
@@ -70,8 +70,8 @@ def filters(superuser, interface_tenant, interface):
 
 
 @pytest.fixture
-def draft_args(superuser, interface_tenant, interface, filters):
-    return {"actor": superuser, "tenant_id": interface_tenant.id, "interface_id": interface.id}
+def draft_args(test_tenant_admin, interface_tenant, interface, filters):
+    return {"actor": test_tenant_admin, "tenant_id": interface_tenant.id, "interface_id": interface.id}
 
 
 def key(filter_obj):
@@ -258,9 +258,8 @@ def test_a_global_filter_can_be_added(superuser, draft_args, interface, filters)
     assert saved_links(interface, "out") == [(global_filter.id, 1, True)]
 
 
-def test_a_tenant_admin_can_add_a_global_filter(superuser, interface_tenant, interface, filters):
-    tenant_admin = get_user_model().objects.create_user(username="iface-global-filter-admin", password="x")
-    TenantUserMember.objects.create(user=tenant_admin, tenant=interface_tenant, role=TenantUserMember.TenantRole.ADMIN)
+def test_a_tenant_admin_can_add_a_global_filter(superuser, test_tenant_admin, interface_tenant, interface, filters):
+    tenant_admin = test_tenant_admin
     global_filter = create_filter(actor=superuser, tenant_id=GLOBAL_TENANT_ID, name="global-for-admin", description="")
     admin_args = {"actor": tenant_admin, "tenant_id": interface_tenant.id, "interface_id": interface.id}
 
@@ -270,13 +269,10 @@ def test_a_tenant_admin_can_add_a_global_filter(superuser, interface_tenant, int
     assert saved_links(interface, "out") == [(global_filter.id, 1, True)]
 
 
-def test_an_interface_in_another_tenant_is_not_found(superuser, draft_args, filters):
+def test_an_interface_in_another_tenant_is_not_found(superuser, test_tenant_admin, draft_args, filters):
     other_tenant = Tenant.objects.create(tenant_name="Other interface tenant")
     other_interface = make_interface(superuser, other_tenant.id, name="other-device")
-    tenant_admin = get_user_model().objects.create_user(username="other-interface-admin")
-    TenantUserMember.objects.create(
-        user=tenant_admin, tenant_id=draft_args["tenant_id"], role=TenantUserMember.TenantRole.ADMIN
-    )
+    tenant_admin = test_tenant_admin
 
     with pytest.raises(DraftError, match="Interface not found."):
         stage_interface_filter_selection(
@@ -349,9 +345,8 @@ def test_a_link_removed_by_someone_else_stays_in_the_users_list(draft_args, inte
     assert saved_links(interface) == [(filter_a.id, 1, True), (filter_b.id, 2, True)]
 
 
-def test_a_user_without_write_access_can_not_stage_or_save(interface_tenant, draft_args, filters):
-    member = get_user_model().objects.create_user(username="iface-draft-member", password="x")
-    TenantUserMember.objects.create(user=member, tenant=interface_tenant, role=TenantUserMember.TenantRole.MEMBER)
+def test_a_user_without_write_access_can_not_stage_or_save(test_tenant_member, draft_args, filters):
+    member = test_tenant_member
     member_args = {**draft_args, "actor": member}
 
     with pytest.raises(PermissionDenied):
@@ -362,9 +357,8 @@ def test_a_user_without_write_access_can_not_stage_or_save(interface_tenant, dra
         apply_interface_filter_draft(**member_args)
 
 
-def test_a_tenant_admin_can_not_change_a_global_device(superuser, interface_tenant, filters):
-    tenant_admin = get_user_model().objects.create_user(username="iface-draft-admin", password="x")
-    TenantUserMember.objects.create(user=tenant_admin, tenant=interface_tenant, role=TenantUserMember.TenantRole.ADMIN)
+def test_a_tenant_admin_can_not_change_a_global_device(superuser, test_tenant_admin, interface_tenant, filters):
+    tenant_admin = test_tenant_admin
     global_interface = make_interface(superuser, GLOBAL_TENANT_ID, name="global-iface-device")
 
     with pytest.raises(DraftError, match="Interface not found."):

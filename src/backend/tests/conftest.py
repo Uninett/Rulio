@@ -1,6 +1,8 @@
 import pytest
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import User
+from django.core.management.color import no_style
+from django.db import connection
 from django.test import Client, RequestFactory
 
 from backend.objects.attributes.address import Address
@@ -8,6 +10,7 @@ from backend.objects.attributes.address_group import AddressGroup
 from backend.objects.attributes.service import Service
 from backend.objects.attributes.service_group import ServiceGroup
 from backend.objects.tenant_objects.tenant import Tenant
+from backend.objects.tenant_objects.tenant_user_member import TenantUserMember
 from backend.services.attribute_objects.create_attribute_objects import create_tag, get_or_create_address
 from backend.services.config_generation.build import build_policies_for_interface, build_policy_from_filter
 from backend.services.filter_objects.create_filter_objects import create_filter, create_rule
@@ -25,6 +28,7 @@ from backend.services.tenant_objects.create_tenant_objects import (
     get_or_create_interface,
 )
 from backend.utils.logger import set_up_logger
+from constants import GLOBAL_TENANT_ID
 
 logger = set_up_logger(__name__)
 
@@ -34,23 +38,101 @@ class MockUser:
         self.id = user_id
 
 
-@pytest.fixture
-def superuser(db):
-    User = get_user_model()
-    return User.objects.create_superuser(username="admin", password="change-me")
+"""
+===================================================================
+Tenants and users
+===================================================================
+GLOBAL_TEST_TENANT is the global tenant (id GLOBAL_TENANT_ID). TEST_TENANT is a normal tenant, and the one
+tests act in by default, as test_tenant_admin. Use test_superuser and the global_* fixtures only for tests
+about global objects or superuser powers.
+"""
+
+
+@pytest.fixture(scope="session")
+def session_tenants(django_db_setup, django_db_blocker):
+    with django_db_blocker.unblock():
+        global_test_tenant, _ = Tenant.objects.get_or_create(
+            id=GLOBAL_TENANT_ID,
+            defaults={"tenant_name": "Global Tenant"},
+        )
+        # The global tenant was inserted with an explicit id, so move the sequence past it.
+        with connection.cursor() as cursor:
+            for sql in connection.ops.sequence_reset_sql(no_style(), [Tenant]):
+                cursor.execute(sql)
+        test_tenant, _ = Tenant.objects.get_or_create(tenant_name="Test Tenant")
+    return global_test_tenant, test_tenant
+
+
+@pytest.fixture(scope="session")
+def global_test_tenant(session_tenants):
+    return session_tenants[0]
+
+
+@pytest.fixture(scope="session")
+def create_testing_tenant(session_tenants):
+    return session_tenants[1]
 
 
 @pytest.fixture
-def authenticated_client(superuser):
+def get_testing_tenant_id(create_testing_tenant):
+    return create_testing_tenant.id
+
+
+def create_tenant_user(username, tenant, role):
+    user = get_user_model().objects.create_user(username=username, password="change-me")
+    TenantUserMember.objects.create(user=user, tenant=tenant, role=role)
+    return user
+
+
+@pytest.fixture
+def test_superuser(db):
+    return get_user_model().objects.create_superuser(username="superadmin", password="change-me")
+
+
+# Alias of test_superuser, kept for tests that create global objects as "superuser".
+@pytest.fixture
+def superuser(test_superuser):
+    return test_superuser
+
+
+# The default actor: a normal user who is admin of TEST_TENANT.
+@pytest.fixture
+def test_tenant_admin(db, create_testing_tenant):
+    return create_tenant_user("admin", create_testing_tenant, TenantUserMember.TenantRole.ADMIN)
+
+
+# A second admin of TEST_TENANT, for tests that need a different user (e.g. whose drafts stay separate).
+@pytest.fixture
+def test_secondary_user(db, create_testing_tenant):
+    return create_tenant_user("secondary-admin", create_testing_tenant, TenantUserMember.TenantRole.ADMIN)
+
+
+# A read-only member of TEST_TENANT.
+@pytest.fixture
+def test_tenant_member(db, create_testing_tenant):
+    return create_tenant_user("tenant-member", create_testing_tenant, TenantUserMember.TenantRole.MEMBER)
+
+
+def logged_in_client(user, tenant):
     client = Client()
-    client.force_login(superuser)
+    client.force_login(user)
+    response = client.get(f"/api/set_tenant?tenant_id={tenant.id}")
+    assert response.status_code == 200
     return client
 
 
+def request_for(user, tenant):
+    request = RequestFactory().get("/")
+    request.session = {"current_tenant_id": tenant.id}
+    request.user, request.tenant_id = user, tenant.id
+    return request
+
+
 @pytest.fixture
-def get_testing_tenant_id():
-    tenant, _ = Tenant.objects.get_or_create(tenant_name="Test Tenant")
-    return tenant.id
+def authenticated_client(test_tenant_admin):
+    client = Client()
+    client.force_login(test_tenant_admin)
+    return client
 
 
 @pytest.fixture
@@ -68,22 +150,26 @@ def authenticated_user_and_tenant_id(authenticated_client, create_testing_tenant
     return user, create_testing_tenant.id
 
 
-@pytest.fixture(scope="session")
-def create_testing_tenant(django_db_setup, django_db_blocker):
-    with django_db_blocker.unblock():
-        tenant, _ = Tenant.objects.get_or_create(
-            tenant_name="Test Tenant",
-        )
-        return tenant
+@pytest.fixture
+def request_with_session(create_testing_tenant, authenticated_user_and_tenant_id):
+    user, _tenant_id = authenticated_user_and_tenant_id
+    return request_for(user, create_testing_tenant)
+
+
+# The same as the fixtures above, but as test_superuser in GLOBAL_TEST_TENANT.
+@pytest.fixture
+def global_authenticated_client(test_superuser, global_test_tenant):
+    return logged_in_client(test_superuser, global_test_tenant)
 
 
 @pytest.fixture
-def request_with_session(create_testing_tenant, authenticated_user_and_tenant_id):
-    factory = RequestFactory()
-    request = factory.get("/")
-    request.session = {"current_tenant_id": create_testing_tenant.id}
-    request.user, request.tenant_id = authenticated_user_and_tenant_id
-    return request
+def global_authenticated_user_and_tenant_id(test_superuser, global_test_tenant, global_authenticated_client):
+    return test_superuser, global_test_tenant.id
+
+
+@pytest.fixture
+def global_request_with_session(test_superuser, global_test_tenant, global_authenticated_client):
+    return request_for(test_superuser, global_test_tenant)
 
 
 @pytest.fixture

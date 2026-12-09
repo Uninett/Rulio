@@ -9,6 +9,7 @@ from django.urls import reverse
 from backend.objects.tenant_objects.device import Device
 from backend.objects.tenant_objects.interface import Interface
 from backend.objects.tenant_objects.tenant import Tenant
+from backend.objects.tenant_objects.tenant_user_member import TenantUserMember
 from backend.services.attribute_objects.create_attribute_objects import create_tag
 from backend.services.tenant_objects.create_tenant_objects import create_device, create_device_group, create_interface
 from backend.views.devices_page import InterfaceFields, parse_interface_fields, sync_device_interfaces
@@ -506,6 +507,7 @@ def test_create_device_with_name_taken_in_same_tenant_is_refused(
 def test_device_name_can_be_reused_in_another_tenant(authenticated_user_and_tenant_id, device_with_interfaces):
     user, _ = authenticated_user_and_tenant_id
     other_tenant = Tenant.objects.create(tenant_name="Other Test Tenant")
+    TenantUserMember.objects.create(user=user, tenant=other_tenant, role=TenantUserMember.TenantRole.ADMIN)
 
     device = create_device(
         actor=user,

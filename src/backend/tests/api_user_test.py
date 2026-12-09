@@ -45,8 +45,8 @@ def test_logout(authenticated_client_with_tenant):
 
 
 @pytest.mark.django_db
-def test__api_get_users(authenticated_client_with_tenant):
-    client = authenticated_client_with_tenant
+def test__api_get_users(global_authenticated_client):
+    client = global_authenticated_client
 
     response = client.get("/api/get_users")
     assert response.status_code == 200
@@ -60,8 +60,8 @@ def test__api_get_users(authenticated_client_with_tenant):
 
 
 @pytest.mark.django_db
-def test_create_user(authenticated_client_with_tenant):
-    client = authenticated_client_with_tenant
+def test_create_user(global_authenticated_client, get_testing_tenant_id):
+    client = global_authenticated_client
 
     response = client.post(
         "/api/create_user",
@@ -70,7 +70,7 @@ def test_create_user(authenticated_client_with_tenant):
             "email": "newuser@example.com",
             "password": "password123",
             "permissions": [],
-            "tenant_id": 1,
+            "tenant_id": get_testing_tenant_id,
         },
         content_type="application/json",
     )
@@ -82,8 +82,8 @@ def test_create_user(authenticated_client_with_tenant):
 
 
 @pytest.mark.django_db
-def test_delete_user(authenticated_client_with_tenant):
-    client = authenticated_client_with_tenant
+def test_delete_user(global_authenticated_client, get_testing_tenant_id):
+    client = global_authenticated_client
 
     # Create a new user to delete
     response = client.post(
@@ -93,7 +93,7 @@ def test_delete_user(authenticated_client_with_tenant):
             "email": "tobedeleted@example.com",
             "password": "password123",
             "permissions": [],
-            "tenant_id": 1,
+            "tenant_id": get_testing_tenant_id,
         },
         content_type="application/json",
     )
@@ -114,8 +114,8 @@ def test_delete_user(authenticated_client_with_tenant):
 
 
 @pytest.mark.django_db
-def test_set_current_tenant(authenticated_client_with_tenant):
-    client = authenticated_client_with_tenant
+def test_set_current_tenant(global_authenticated_client):
+    client = global_authenticated_client
 
     response = client.post(
         "/api/create_tenant",
@@ -145,8 +145,8 @@ def test_set_current_tenant_invalid(authenticated_client_with_tenant):
 
 
 @pytest.mark.django_db
-def test_add_tenant_privileges_to_user(authenticated_client_with_tenant):
-    client = authenticated_client_with_tenant
+def test_add_tenant_privileges_to_user(global_authenticated_client, get_testing_tenant_id):
+    client = global_authenticated_client
 
     # Create a new user
     response = client.post(
@@ -156,7 +156,7 @@ def test_add_tenant_privileges_to_user(authenticated_client_with_tenant):
             "email": "example@example.com",
             "password": "password123",
             "permissions": [],
-            "tenant_id": 1,
+            "tenant_id": get_testing_tenant_id,
         },
         content_type="application/json",
     )
@@ -164,6 +164,6 @@ def test_add_tenant_privileges_to_user(authenticated_client_with_tenant):
 
     client.post(
         "/api/add_tenant_privileges_to_user",
-        {"tenant_id": "1", "user_id": response.json()["user_id"], "role": "member"},
+        {"tenant_id": str(get_testing_tenant_id), "user_id": response.json()["user_id"], "role": "member"},
         content_type="application/json",
     )
