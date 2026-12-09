@@ -1,6 +1,6 @@
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
-from django.http import Http404
+from django.http import Http404, HttpResponseForbidden
 from django.shortcuts import render
 from django.urls import reverse
 
@@ -16,6 +16,10 @@ logger = set_up_logger(__name__)
 Modal Partial: Add Modal
 ====================================================================
 """
+
+
+# Modals for the management page, which only superusers may open.
+SUPERUSER_ONLY_MODAL_TYPES = {"users", "tenants"}
 
 
 # Return modal configuration for each object type.
@@ -162,6 +166,9 @@ def get_add_modal_config(object_type):
 @login_required(login_url="login")
 def get_add_modal(request, object_type):
     config = get_add_modal_config(object_type)
+
+    if object_type in SUPERUSER_ONLY_MODAL_TYPES and not request.user.is_superuser:
+        return HttpResponseForbidden("Forbidden")
 
     if config.get("supports_types"):
         selected_type = config["default_type"]

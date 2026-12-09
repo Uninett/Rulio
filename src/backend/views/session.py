@@ -5,7 +5,7 @@ from django.shortcuts import redirect, render
 
 from backend.objects.tenant_objects.tenant import Tenant
 from backend.objects.tenant_objects.tenant_user_member import TenantUserMember
-from backend.services.helper_user_tenant import can_write_tenant, is_superadmin
+from backend.services.helper_user_tenant import can_read_tenant, can_write_tenant, is_superadmin
 from constants import GLOBAL_TENANT_ID
 
 """
@@ -138,6 +138,9 @@ def set_tenant_view(request):
         tenant = Tenant.objects.get(id=tenant_id)
     except Tenant.DoesNotExist:
         return HttpResponse(f"Tenant with id {tenant_id} does not exist.", status=404)
+
+    if not can_read_tenant(request.user, tenant):
+        return HttpResponse(f"You are not a member of tenant {tenant_id}.", status=403)
 
     request.session["current_tenant_id"] = tenant.id
     request.session.modified = True

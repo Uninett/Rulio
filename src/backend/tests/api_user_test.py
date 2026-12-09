@@ -145,6 +145,50 @@ def test_set_current_tenant_invalid(authenticated_client_with_tenant):
 
 
 @pytest.mark.django_db
+def test_set_tenant_refuses_a_tenant_the_user_is_not_a_member_of(
+    authenticated_client_with_tenant, create_testing_tenant
+):
+    other_tenant = Tenant.objects.create(tenant_name="Not my tenant")
+
+    response = authenticated_client_with_tenant.get(f"/api/set_tenant?tenant_id={other_tenant.id}")
+    assert response.status_code == 403
+    assert authenticated_client_with_tenant.session["current_tenant_id"] == str(create_testing_tenant.id)
+
+
+@pytest.mark.django_db
+def test_tenant_dropdown_refuses_a_tenant_the_user_is_not_a_member_of(
+    authenticated_client_with_tenant, create_testing_tenant
+):
+    other_tenant = Tenant.objects.create(tenant_name="Not my tenant")
+
+    response = authenticated_client_with_tenant.post("/set-tenant/", {"tenant_id": other_tenant.id})
+    assert response.status_code == 403
+    assert authenticated_client_with_tenant.session["current_tenant_id"] == str(create_testing_tenant.id)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("method", "url", "payload"),
+    [
+        ("get", "/api/get_users", None),
+        (
+            "post",
+            "/api/create_user",
+            {"username": "u", "email": "u@example.com", "password": "p", "permissions": [], "tenant_id": 1},
+        ),
+        ("delete", "/api/delete_user?user_id=1", None),
+        ("post", "/api/add_tenant_privileges_to_user", {"tenant_id": "1", "user_id": "1", "role": "member"}),
+        ("post", "/api/create_tenant", {"name": "Refused tenant"}),
+        ("get", "/api/list_tenants", None),
+    ],
+)
+def test_superadmin_endpoints_refuse_a_tenant_admin(authenticated_client_with_tenant, method, url, payload):
+    request = getattr(authenticated_client_with_tenant, method)
+    response = request(url, payload, content_type="application/json") if payload else request(url)
+    assert response.status_code == 403
+
+
+@pytest.mark.django_db
 def test_add_tenant_privileges_to_user(global_authenticated_client, get_testing_tenant_id):
     client = global_authenticated_client
 

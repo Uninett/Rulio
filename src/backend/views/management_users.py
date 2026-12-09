@@ -16,6 +16,9 @@ logger = set_up_logger(__name__)
 
 @login_required(login_url="login")
 def get_management_users(request):
+    if not request.user.is_superuser:
+        return HttpResponseForbidden("Forbidden")
+
     request.session["active_page"] = "management"
     request.session["management_active_tool"] = "users"
     object_type = "users"

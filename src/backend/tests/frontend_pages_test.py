@@ -228,3 +228,26 @@ def test_management_modal_pages_load(global_authenticated_client, url):
     response = global_authenticated_client.get(url, follow=True)
 
     _assert_basic_modal_health(response)
+
+
+SUPERUSER_ONLY_PAGES = [
+    "/management/",
+    "/management/users/",
+    "/management/tenants/",
+    "/modal/add/users/",
+    "/modal/add/tenants/",
+]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("url", SUPERUSER_ONLY_PAGES)
+def test_superuser_only_pages_refuse_a_tenant_admin(authenticated_client_with_tenant, url):
+    assert authenticated_client_with_tenant.get(url).status_code == 403
+
+
+@pytest.mark.django_db
+def test_management_update_modals_refuse_a_tenant_admin(
+    authenticated_client_with_tenant, test_tenant_admin, create_testing_tenant
+):
+    for row_id in (f"user-{test_tenant_admin.id}", f"tenant-{create_testing_tenant.id}"):
+        assert authenticated_client_with_tenant.get(f"/modal/update/{row_id}/").status_code == 403, row_id

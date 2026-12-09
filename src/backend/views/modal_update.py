@@ -1,7 +1,7 @@
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
 from django.db.models import ObjectDoesNotExist
-from django.http import HttpResponse
+from django.http import HttpResponse, HttpResponseForbidden
 from django.shortcuts import render
 from django.urls import reverse
 
@@ -258,6 +258,10 @@ def build_update_modal_context(request, row_id):
     config = get_update_modal_config(object_type)
     if not config:
         return HttpResponse("Unsupported object type.", status=400)
+
+    # Users and tenants are edited from the management page, which only superusers may open.
+    if object_type in {"user", "tenant"} and not request.user.is_superuser:
+        return HttpResponseForbidden("Forbidden")
 
     # Prepare placeholders for object data and options context
     object_data = None
